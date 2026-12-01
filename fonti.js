@@ -185,10 +185,11 @@
      */
     async migliore(titolo, tipo) {
       const altroTipo = tipo === 'serie' ? 'film' : 'serie';
-      const [lista, altri] = await Promise.all([
-        this.cerca(titolo, tipo),
-        this.cerca(titolo, altroTipo).catch(() => [])
-      ]);
+      // Se una delle due fonti non risponde si usa l'altra (errore solo se tacciono entrambe).
+      const [r1, r2] = await Promise.allSettled([this.cerca(titolo, tipo), this.cerca(titolo, altroTipo)]);
+      if (r1.status === 'rejected' && r2.status === 'rejected') throw r1.reason;
+      const lista = r1.status === 'fulfilled' ? r1.value : [];
+      const altri = r2.status === 'fulfilled' ? r2.value : [];
       const esatto = lista.find(c => c.esatto);
       const altro = altri.find(c => c.esatto);
       if (esatto && altro) {
