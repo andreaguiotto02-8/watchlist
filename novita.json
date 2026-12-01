@@ -1,0 +1,11 @@
+[
+ { "ver": "1.3.0", "il": "2026-12-01", "cosa": [
+   "Le serie ora prendono da sole copertina, numero di stagioni ed episodi (es. Friends: 10 stagioni, 236 episodi), anche se all'inizio non ci riuscivano: l'app riprova a ogni apertura.",
+   "Ogni stagione ha il tasto «Segna tutta la stagione» e ogni episodio la sua spunta. Le spunte già messe restano.",
+   "Quando spunti un episodio la serie passa in «Sto guardando» e la vedi subito lì.",
+   "Sotto ogni titolo, se non si sa ancora dove guardarlo in Italia, c'è scritto «da verificare»."
+ ] },
+ { "ver": "1.2.0", "il": "2026-12-01", "cosa": [
+   "Copia della lista nel tuo archivio privato, avvisi per le puntate nuove e scheda «Per te» con i consigli."
+ ] }
+]
