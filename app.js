@@ -2,7 +2,7 @@
 
 /* ---------- Dati (salvati solo sul telefono) ---------- */
 
-const VERSIONE_APP = '1.3.0'; // aumentare a ogni pubblicazione (anche in sw.js)
+const VERSIONE_APP = '1.4.0'; // aumentare a ogni pubblicazione (anche in sw.js)
 const CHIAVE = 'watchlist.dati.v1';
 const CHIAVE_LENOVO = 'watchlist.lenovo.v1'; // piattaforme, consigli e avvisi preparati dal Lenovo
 const SENZA_SEZIONE = 'Senza sezione';
@@ -669,7 +669,7 @@ function bottoneAvvisi(t) {
   }, attivo ? '🔔 Avvisi' : '🔕 Avvisi');
 }
 
-// Dove guardarlo in Italia: preparato dal Lenovo con TMDB (dati di JustWatch).
+// Dove guardarlo in Italia: preparato ogni giorno dal Lenovo con Gemini e la ricerca Google.
 const TIPI_OFFERTA = [
   ['abbonamento', 'Incluso in'], ['gratis', 'Gratis su'], ['pubblicita', 'Gratis con pubblicità su'],
   ['noleggio', 'Noleggio (costo extra) su'], ['acquisto', 'Acquisto (costo extra) su']
@@ -678,13 +678,13 @@ const TIPI_OFFERTA = [
 function piattaformeItalia(t) {
   const tutte = lenovo.piattaforme && lenovo.piattaforme.titoli;
   const p = tutte && tutte[t.id];
-  const righe = p ? TIPI_OFFERTA.filter(([k]) => !vuoto(p[k])).map(([k, nome]) => `${nome} ${p[k].join(', ')}`) : [];
-  // Finché non c'è un dato sicuro sulle piattaforme si dice "da verificare", mai "non disponibile".
-  if (!righe.length) return el('p', { class: 'italia muto' }, 'In Italia: da verificare');
-  const link = p.link && /^https:\/\//.test(p.link)
-    ? el('a', { href: p.link, target: '_blank', rel: 'noopener noreferrer' }, 'JustWatch') : 'JustWatch';
+  // Solo i dati che Gemini ha verificato con la ricerca Google (certezza "sicuro") vengono mostrati.
+  // Negli altri casi si scrive "non sicuro": mai inventare o andare a memoria.
+  if (!p || p.certezza !== 'sicuro') return el('p', { class: 'italia muto' }, 'In Italia: non sicuro');
+  const righe = TIPI_OFFERTA.filter(([k]) => !vuoto(p[k])).map(([k, nome]) => `${nome} ${p[k].join(', ')}`);
+  if (!righe.length) return el('p', { class: 'italia muto' }, 'In Italia: non risulta su nessuna piattaforma (dato di Gemini)');
   return el('p', { class: 'italia' }, el('strong', {}, 'In Italia: '), righe.join(' · '),
-    el('small', { class: 'muto' }, ' (dati ', link, ')'));
+    el('small', { class: 'muto' }, ' (Gemini con ricerca Google)'));
 }
 
 /* ---------- Per te: consigli di Gemini preparati dal Lenovo ---------- */
@@ -862,11 +862,8 @@ if (fontiAttive()) {
       el('a', { href: c.link, target: '_blank', rel: 'noopener noreferrer' }, c.nome), ` (${c.cosa})`]),
     ', licenza CC BY-SA.');
 }
-// Credito richiesto da TMDB e JustWatch per i dati sulle piattaforme.
-document.getElementById('crediti-tmdb').replaceChildren(
-  'Piattaforme in Italia: dati di ', el('a', { href: 'https://www.justwatch.com/it', target: '_blank', rel: 'noopener noreferrer' }, 'JustWatch'),
-  ' tramite ', el('a', { href: 'https://www.themoviedb.org/', target: '_blank', rel: 'noopener noreferrer' }, 'TMDB'),
-  '. Questo prodotto usa l\'API di TMDB ma non è approvato né certificato da TMDB. Consigli "Per te": Gemini.');
+document.getElementById('crediti-piattaforme').replaceChildren(
+  'Piattaforme in Italia e consigli «Per te»: Gemini con la ricerca Google. Se non è sicuro, l\'app scrive «non sicuro».');
 
 if (dati.titoli.some(t => inScheda(t, 'guardando'))) stato.scheda = 'guardando';
 if (location.hash === '#perte') stato.scheda = 'perte'; // link diretto alla scheda "Per te"
