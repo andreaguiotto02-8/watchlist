@@ -1,4 +1,9 @@
 [
+ { "ver": "1.4.0", "il": "2026-12-02", "cosa": [
+   "Non serve più nessuna chiave per sapere dove guardare un titolo: lo cerca Gemini sul computer di casa, una volta al giorno, con la ricerca Google.",
+   "Sotto ogni titolo, «In Italia» mostra Netflix, Prime Video, Disney+ ecc. solo quando il dato è sicuro; altrimenti c'è scritto «non sicuro» (mai inventato).",
+   "Tolti tutti i riferimenti alla vecchia chiave TMDB."
+ ] },
  { "ver": "1.3.0", "il": "2026-12-01", "cosa": [
    "Le serie ora prendono da sole copertina, numero di stagioni ed episodi (es. Friends: 10 stagioni, 236 episodi), anche se all'inizio non ci riuscivano: l'app riprova a ogni apertura.",
    "Ogni stagione ha il tasto «Segna tutta la stagione» e ogni episodio la sua spunta. Le spunte già messe restano.",
