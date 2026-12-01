@@ -2,7 +2,7 @@
 
 /* ---------- Dati (salvati solo sul telefono) ---------- */
 
-const VERSIONE_APP = '1.2.0'; // aumentare a ogni pubblicazione (anche in sw.js)
+const VERSIONE_APP = '1.3.0'; // aumentare a ogni pubblicazione (anche in sw.js)
 const CHIAVE = 'watchlist.dati.v1';
 const CHIAVE_LENOVO = 'watchlist.lenovo.v1'; // piattaforme, consigli e avvisi preparati dal Lenovo
 const SENZA_SEZIONE = 'Senza sezione';
@@ -131,17 +131,34 @@ function toggleEpisodio(t, si, ei) {
     segnaTolto(t, `${si + 1}-${ei + 1}`);
   } else {
     s.episodi[ei] = adesso();
-    if (!t.visto) t.guardando = true;
+    iniziaAGuardare(t);
   }
   proponiSerieVista(t);
   salvaERidisegna();
 }
 
+// Spuntare un episodio mette la serie in "Sto guardando": si passa a quella scheda,
+// così la serie (con gli episodi aperti) non sparisce sotto le dita.
+function iniziaAGuardare(t) {
+  if (t.visto || t.guardando) return;
+  t.guardando = true;
+  if (!t.iniziato) t.iniziato = adesso();
+  if (stato.scheda === 'davedere') stato.scheda = 'guardando';
+}
+
 function segnaStagione(t, si) {
   const ora = adesso();
   t.stagioni[si].episodi = t.stagioni[si].episodi.map(e => e || ora);
-  if (!t.visto) t.guardando = true;
+  iniziaAGuardare(t);
   proponiSerieVista(t);
+  salvaERidisegna();
+}
+
+// Togliere le spunte di una stagione intera chiede sempre conferma (linea rossa).
+function togliStagione(t, si) {
+  const s = t.stagioni[si];
+  if (!confirm(`Togliere la spunta a tutti gli episodi della stagione ${s.numero}?`)) return ridisegna();
+  s.episodi = s.episodi.map((v, ei) => { if (v) segnaTolto(t, `${si + 1}-${ei + 1}`); return null; });
   salvaERidisegna();
 }
 
@@ -271,7 +288,7 @@ document.getElementById('btn-aggiungi').addEventListener('click', () => apriModu
 /* ---------- Dettagli automatici da fonti esterne (fonti.js) ---------- */
 
 const CAMPI_FONTE = ['copertina', 'descrizione', 'anno', 'link', 'generi', 'piattaforme'];
-const RIPROVA_MS = 24 * 3600 * 1000;      // titolo non trovato: riprova dopo un giorno
+const RIPROVA_MS = 3600 * 1000;           // titolo non trovato: riprova dopo un'ora
 const AGGIORNA_MS = 7 * 24 * 3600 * 1000; // serie in corso: nuovi episodi una volta a settimana
 const fontiAttive = () => !!(window.Fonti && Fonti.attivo);
 const inLavorazione = new Set();
@@ -285,6 +302,7 @@ const ultimoSpuntato = s => s ? s.episodi.reduce((m, v, i) => v ? i + 1 : m, 0) 
  */
 function applicaDettagli(t, d) {
   const auto = new Set(t.fonte ? t.fonte.campi : []);
+  const primaVolta = !t.fonte;
   const campi = [];
   for (const k of CAMPI_FONTE) {
     if (!vuoto(t[k]) && !auto.has(k)) continue; // scritto da Otto
@@ -292,7 +310,9 @@ function applicaDettagli(t, d) {
     else if (auto.has(k)) delete t[k];          // apparteneva alla scelta precedente
   }
   if (t.tipo === 'serie' && Array.isArray(d.stagioni) && d.stagioni.length) {
-    if (vuoto(t.stagioni) || auto.has('stagioni')) {
+    // Prima volta: anche se Otto aveva scritto gli episodi a mano (perché i dati non
+    // arrivavano) si prendono quelli veri; ogni spunta già messa resta al suo posto.
+    if (vuoto(t.stagioni) || auto.has('stagioni') || primaVolta) {
       const vecchie = t.stagioni || [];
       const quante = Math.max(d.stagioni.length, ...vecchie.map((s, i) => ultimoSpuntato(s) ? i + 1 : 0));
       const conteggi = Array.from({ length: quante }, (_, i) => Math.max(d.stagioni[i] || 0, ultimoSpuntato(vecchie[i])));
@@ -306,18 +326,25 @@ function applicaDettagli(t, d) {
   t.dettagliAggiornati = adesso();
 }
 
-const titoloAncoraPresente = t => dati.titoli.includes(t) && !(dlg.open && stato.inModifica === t.id);
+// Il titolo attuale con quell'id (la lista può essere stata sostituita dall'unione con
+// l'archivio mentre si aspettava la fonte). null = eliminato o aperto in modifica.
+function titoloAttuale(t) {
+  const x = dati.titoli.find(y => y.id === t.id);
+  return x && !(dlg.open && stato.inModifica === x.id) ? x : null;
+}
 
 // Primo recupero: sceglie da solo il risultato più probabile.
 async function arricchisci(t) {
   if (!fontiAttive() || inLavorazione.has(t.id)) return;
-  inLavorazione.add(t.id);
+  const id = t.id;
+  inLavorazione.add(id);
+  ridisegna(); // mostra "Cerco stagioni ed episodi…"
   try {
     const scelto = await Fonti.migliore(t.titolo, t.tipo);
-    if (!titoloAncoraPresente(t)) return;
+    if (!(t = titoloAttuale(t))) return;
     if (!scelto) { t.fonteCercata = adesso(); return salvaERidisegna(); }
     const d = await Fonti.dettagli(scelto);
-    if (!titoloAncoraPresente(t) || t.fonte) return;
+    if (!(t = titoloAttuale(t)) || t.fonte) return;
     if (d.tipo !== t.tipo) t.tipo = d.tipo; // le stagioni già salvate restano comunque
     applicaDettagli(t, d);
     t.fonteCercata = adesso();
@@ -325,23 +352,25 @@ async function arricchisci(t) {
   } catch (e) {
     console.warn('Dettagli non recuperati (riproverò)', e);
   } finally {
-    inLavorazione.delete(t.id);
+    inLavorazione.delete(id);
+    ridisegna();
   }
 }
 
 // Serie in corso: aggiunge in automatico gli episodi nuovi (mai toglie spunte).
 async function aggiornaDaFonte(t) {
   if (!fontiAttive() || !t.fonte || inLavorazione.has(t.id)) return;
-  inLavorazione.add(t.id);
+  const id = t.id;
+  inLavorazione.add(id);
   try {
     const d = await Fonti.aggiorna(t.fonte);
-    if (!d || !titoloAncoraPresente(t)) return;
+    if (!d || !(t = titoloAttuale(t))) return;
     applicaDettagli(t, d);
     salvaERidisegna();
   } catch (e) {
     console.warn('Aggiornamento non riuscito', e);
   } finally {
-    inLavorazione.delete(t.id);
+    inLavorazione.delete(id);
   }
 }
 
@@ -351,16 +380,26 @@ function novitaDalLenovo(t) {
   return !!(s && s.ultimo && s.ultimo > (t.dettagliAggiornati || ''));
 }
 
+// Gira a ogni apertura dell'app (anche se la copia nell'archivio non funziona).
+let arricchimentoInCorso = false;
 async function arricchisciTutti() {
-  if (!fontiAttive()) return;
-  const ora = Date.now();
-  for (const t of [...dati.titoli]) {
-    if (!t.fonte) {
-      if (!t.fonteCercata || ora - Date.parse(t.fonteCercata) > RIPROVA_MS) await arricchisci(t);
-    } else if (t.tipo === 'serie' && t.fonte.fonte === 'tvmaze'
-      && ((!t.visto && ora - Date.parse(t.dettagliAggiornati || 0) > AGGIORNA_MS) || novitaDalLenovo(t))) {
-      await aggiornaDaFonte(t);
+  if (!fontiAttive() || arricchimentoInCorso) return;
+  arricchimentoInCorso = true;
+  try {
+    const ora = Date.now();
+    for (const { id } of [...dati.titoli]) {
+      const t = dati.titoli.find(x => x.id === id);
+      if (!t) continue;
+      if (!t.fonte) {
+        if (!t.fonteCercata || ora - Date.parse(t.fonteCercata) > RIPROVA_MS) await arricchisci(t);
+      } else if (t.tipo === 'serie' && t.fonte.fonte === 'tvmaze'
+        && (vuoto(t.stagioni)
+          || (!t.visto && ora - Date.parse(t.dettagliAggiornati || 0) > AGGIORNA_MS) || novitaDalLenovo(t))) {
+        await aggiornaDaFonte(t);
+      }
     }
+  } finally {
+    arricchimentoInCorso = false;
   }
 }
 
@@ -538,6 +577,7 @@ function cartella(t) {
       el('div', { class: 'meta' },
         el('span', { class: 'badge' }, serie ? 'Serie' : 'Film'),
         (t.generi || []).map(g => el('span', { class: 'genere' }, g))),
+      serie ? rigaStagioni(t, tot, visti) : null,
       piattaforme(t),
       piattaformeItalia(t),
       t.descrizione ? el('p', {
@@ -561,9 +601,24 @@ function cartella(t) {
           class: 'btn-link',
           onclick: () => { aperto ? stato.aperti.delete(t.id) : stato.aperti.add(t.id); ridisegna(); }
         }, `Episodi ${visti}/${tot} ${aperto ? '▲' : '▼'}`) : null,
+        serie && !tot && fontiAttive() && !inLavorazione.has(t.id)
+          ? el('button', { class: 'btn-link', onclick: () => { t.fonteCercata = null; arricchisci(t); ridisegna(); } }, 'Cerca episodi') : null,
         serie ? bottoneAvvisi(t) : null,
         el('button', { class: 'btn-icona', 'aria-label': 'Modifica', onclick: () => apriModulo(t) }, '✎')),
       aperto ? episodi(t) : null));
+}
+
+// "10 stagioni · 236 episodi · visti 12" (o cosa sta succedendo se i dati non ci sono ancora).
+function rigaStagioni(t, tot, visti) {
+  const n = (t.stagioni || []).filter(s => s.episodi.length).length;
+  if (!tot) {
+    const testo = inLavorazione.has(t.id) ? 'Cerco stagioni ed episodi…'
+      : 'Stagioni ed episodi non ancora trovati: riprovo da solo, oppure premi ✎ e scrivili.';
+    return el('p', { class: 'stagioni-info muto' }, testo);
+  }
+  return el('p', { class: 'stagioni-info' },
+    `${n} ${n === 1 ? 'stagione' : 'stagioni'} · ${tot} episodi`,
+    visti ? el('span', { class: 'muto' }, ` · visti ${visti}`) : null);
 }
 
 function copertina(t) {
@@ -624,7 +679,8 @@ function piattaformeItalia(t) {
   const tutte = lenovo.piattaforme && lenovo.piattaforme.titoli;
   const p = tutte && tutte[t.id];
   const righe = p ? TIPI_OFFERTA.filter(([k]) => !vuoto(p[k])).map(([k, nome]) => `${nome} ${p[k].join(', ')}`) : [];
-  if (!righe.length) return el('p', { class: 'italia muto' }, 'In Italia: non disponibile');
+  // Finché non c'è un dato sicuro sulle piattaforme si dice "da verificare", mai "non disponibile".
+  if (!righe.length) return el('p', { class: 'italia muto' }, 'In Italia: da verificare');
   const link = p.link && /^https:\/\//.test(p.link)
     ? el('a', { href: p.link, target: '_blank', rel: 'noopener noreferrer' }, 'JustWatch') : 'JustWatch';
   return el('p', { class: 'italia' }, el('strong', {}, 'In Italia: '), righe.join(' · '),
@@ -724,7 +780,7 @@ async function sincronizzaOra() {
   }
   ridisegna();
   if (statoSync.ancora) { statoSync.ancora = false; programmaSync(); }
-  else if (statoSync.codice === 'ok') arricchisciTutti();
+  else arricchisciTutti(); // anche se la copia non è riuscita: copertine ed episodi non dipendono dall'archivio
 }
 
 const TESTI_SYNC = {
@@ -754,13 +810,46 @@ function episodi(t) {
       el('div', { class: 'stagione-testa' },
         el('strong', {}, `Stagione ${s.numero}`),
         el('span', { class: 'muto' }, ` ${visti}/${s.episodi.length}`),
-        visti < s.episodi.length ? el('button', { class: 'btn-link', onclick: () => segnaStagione(t, si) }, 'Segna tutta') : null),
+        visti < s.episodi.length
+          ? el('button', { class: 'btn-link btn-stagione', onclick: () => segnaStagione(t, si) }, '✓ Segna tutta la stagione')
+          : el('button', { class: 'btn-link btn-stagione fatta', onclick: () => togliStagione(t, si) }, 'Stagione vista ✓ · togli')),
       el('div', { class: 'griglia' }, s.episodi.map((v, ei) =>
         el('label', { class: 'ep' + (v ? ' fatto' : '') },
           el('input', { type: 'checkbox', checked: !!v, onchange: () => toggleEpisodio(t, si, ei) }),
           ei + 1))));
   }));
 }
+
+/* ---------- Novità della versione ---------- */
+
+const CHIAVE_NOVITA = 'watchlist.novita.vista';
+let novita = [];
+
+async function caricaNovita() {
+  try {
+    const r = await fetch('novita.json?t=' + Date.now(), { cache: 'no-store' });
+    novita = r.ok ? await r.json() : [];
+  } catch (e) { novita = []; }
+  const attuale = novita.find(n => n.ver === VERSIONE_APP);
+  const vista = localStorage.getItem(CHIAVE_NOVITA);
+  // Chi apre l'app per la prima volta (lista vuota) non riceve l'avviso.
+  if (!vista && !dati.titoli.length) return localStorage.setItem(CHIAVE_NOVITA, VERSIONE_APP);
+  if (!attuale || vista === VERSIONE_APP) return;
+  const box = document.getElementById('avviso-novita');
+  box.replaceChildren(
+    el('strong', {}, `Novità della versione ${VERSIONE_APP}`),
+    el('ul', {}, attuale.cosa.map(c => el('li', {}, c))),
+    el('button', { class: 'btn-link', onclick: () => { localStorage.setItem(CHIAVE_NOVITA, VERSIONE_APP); box.hidden = true; } }, 'Ho capito'));
+  box.hidden = false;
+}
+
+document.getElementById('btn-novita').addEventListener('click', () => {
+  document.getElementById('elenco-novita').replaceChildren(...(novita.length ? novita.map(n =>
+    el('section', { class: 'novita' }, el('h3', {}, `Versione ${n.ver}`, el('small', { class: 'muto' }, ` · ${n.il}`)),
+      el('ul', {}, n.cosa.map(c => el('li', {}, c)))))
+    : [el('p', { class: 'muto' }, 'Elenco non disponibile adesso.')]));
+  document.getElementById('dlg-novita').showModal();
+});
 
 document.getElementById('cerca').addEventListener('input', e => { stato.cerca = e.target.value.trim(); ridisegna(); });
 
@@ -782,11 +871,16 @@ document.getElementById('crediti-tmdb').replaceChildren(
 if (dati.titoli.some(t => inScheda(t, 'guardando'))) stato.scheda = 'guardando';
 if (location.hash === '#perte') stato.scheda = 'perte'; // link diretto alla scheda "Per te"
 ridisegna();
-if (window.Sync && Sync.haChiave()) sincronizzaOra(); else arricchisciTutti();
+caricaNovita();
+arricchisciTutti(); // subito, senza aspettare l'archivio
+if (window.Sync && Sync.haChiave()) sincronizzaOra();
 // Uscendo dall'app la copia parte subito (non aspetta gli 8 secondi).
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && timerSync) sincronizzaOra();
-  else if (document.visibilityState === 'visible' && window.Sync && Sync.haChiave()) programmaSync();
+  else if (document.visibilityState === 'visible') {
+    arricchisciTutti();
+    if (window.Sync && Sync.haChiave()) programmaSync();
+  }
 });
 
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
