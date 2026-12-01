@@ -1,7 +1,7 @@
 'use strict';
 // Rende l'app utilizzabile anche senza rete. Cambiare VERSIONE a ogni aggiornamento dei file.
-const VERSIONE = 'watchlist-v1.1.0';
-const FILE = ['./', './index.html', './style.css', './app.js', './fonti.js', './manifest.webmanifest', './icona.svg'];
+const VERSIONE = 'watchlist-v1.2.0';
+const FILE = ['./', './index.html', './style.css', './app.js', './fonti.js', './sync.js', './manifest.webmanifest', './icona.svg'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSIONE).then(c => c.addAll(FILE)).then(() => self.skipWaiting()));
