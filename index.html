@@ -17,6 +17,8 @@
     <button id="btn-aggiungi" class="btn-primario">+ Aggiungi</button>
   </header>
 
+  <div id="avviso-novita" class="avviso-novita" hidden></div>
+
   <nav id="schede" class="schede" aria-label="Sezioni"></nav>
 
   <div class="filtri">
@@ -28,6 +30,7 @@
   <p id="vuoto" class="vuoto" hidden></p>
 
   <footer class="piede">
+    <button id="btn-novita" class="btn-link">Novità</button>
     <button id="btn-esporta" class="btn-link">Salva una copia</button>
     <label class="btn-link">Ripristina copia
       <input id="file-importa" type="file" accept="application/json,.json" hidden>
@@ -49,6 +52,14 @@
         <span class="spazio"></span>
         <button type="button" id="btn-chiudi-scelta" class="btn-link">Chiudi</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-novita">
+    <form method="dialog">
+      <h2>Novità</h2>
+      <div id="elenco-novita"></div>
+      <div class="modulo-azioni"><span class="spazio"></span><button class="btn-primario">Chiudi</button></div>
     </form>
   </dialog>
 
