@@ -115,3 +115,14 @@ dialog input, dialog select, dialog textarea { display: block; width: 100%; marg
 .modulo-azioni { display: flex; align-items: center; gap: 8px; }
 .spazio { flex: 1; }
 [hidden] { display: none !important; }
+
+/* v1.2.0: piattaforme in Italia, avvisi, Per te, copia nell'archivio */
+.italia { margin: 6px 0 0; font-size: .85rem; }
+.italia a { color: var(--muto); }
+.btn-avvisi { border: 1px solid var(--bordo); color: var(--muto); border-radius: 999px; padding: 4px 10px; font-size: .85rem; }
+.btn-avvisi.attivo { border-color: var(--giallo); color: var(--giallo); }
+.btn-avvisi:disabled { cursor: default; opacity: .8; }
+.perte-testa { margin: 14px 4px 10px; font-size: .85rem; }
+.consiglio .motivo { margin: 6px 0 0; font-size: .9rem; }
+.stato-sync { flex-basis: 100%; margin: 0; text-align: center; font-size: .8rem; color: var(--muto); }
+.stato-sync.avviso { color: var(--giallo); }
