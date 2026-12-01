@@ -2,18 +2,32 @@
 
 /* ---------- Dati (salvati solo sul telefono) ---------- */
 
-const VERSIONE_APP = '1.1.0'; // aumentare a ogni pubblicazione (anche in sw.js)
+const VERSIONE_APP = '1.2.0'; // aumentare a ogni pubblicazione (anche in sw.js)
 const CHIAVE = 'watchlist.dati.v1';
+const CHIAVE_LENOVO = 'watchlist.lenovo.v1'; // piattaforme, consigli e avvisi preparati dal Lenovo
 const SENZA_SEZIONE = 'Senza sezione';
 const SCHEDE = [
   { id: 'guardando', nome: 'Sto guardando', vuoto: 'Niente in corso. Premi "Sto guardando" su un titolo.' },
   { id: 'davedere', nome: 'Da vedere', vuoto: 'Lista vuota. Premi "+ Aggiungi".' },
   { id: 'visti', nome: 'Visti', vuoto: 'Ancora nessun titolo visto.' },
-  { id: 'tutti', nome: 'Tutti', vuoto: 'Lista vuota. Premi "+ Aggiungi".' }
+  { id: 'tutti', nome: 'Tutti', vuoto: 'Lista vuota. Premi "+ Aggiungi".' },
+  { id: 'perte', nome: 'Per te', vuoto: '' }
 ];
 
 const stato = { scheda: 'davedere', genere: null, cerca: '', aperti: new Set(), inModifica: null };
 let dati = caricaDati();
+let lenovo = caricaLenovo();
+let istantanea = fotografa(dati); // per capire quali titoli sono cambiati (data "mod")
+
+function caricaLenovo() {
+  try { return JSON.parse(localStorage.getItem(CHIAVE_LENOVO)) || {}; } catch (e) { return {}; }
+}
+
+function fotografa(d) {
+  const m = new Map();
+  for (const t of d.titoli) { const { mod, ...resto } = t; m.set(t.id, JSON.stringify(resto)); }
+  return m;
+}
 
 function caricaDati() {
   const grezzo = localStorage.getItem(CHIAVE);
@@ -28,12 +42,34 @@ function caricaDati() {
   return { versione: 1, titoli: [] };
 }
 
-function salvaDati() {
+function salvaDati(daArchivio) {
+  if (!daArchivio) {
+    // Segna l'ora di modifica dei titoli cambiati e ricorda quelli eliminati (serve a unire
+    // bene le versioni di telefono e archivio senza perdere niente).
+    const ora = adesso();
+    const presenti = new Set();
+    for (const t of dati.titoli) {
+      presenti.add(t.id);
+      const { mod, ...resto } = t;
+      if (istantanea.get(t.id) !== JSON.stringify(resto)) t.mod = ora;
+    }
+    for (const id of istantanea.keys()) {
+      if (!presenti.has(id)) (dati.eliminati = dati.eliminati || {})[id] = ora;
+    }
+  }
+  istantanea = fotografa(dati);
   try {
     localStorage.setItem(CHIAVE, JSON.stringify(dati));
   } catch (e) {
     alert('Non riesco a salvare: memoria del telefono piena?');
   }
+  if (!daArchivio) programmaSync();
+}
+
+// Ricorda che Otto ha tolto (con conferma) un visto o un episodio: così l'unione con
+// l'archivio non lo rimette, ma un visto messo dopo vale di nuovo.
+function segnaTolto(t, chiave) {
+  (t.tolti = t.tolti || {})[chiave] = adesso();
 }
 
 function salvaERidisegna() { salvaDati(); ridisegna(); }
@@ -53,6 +89,7 @@ function conteggioEpisodi(t) {
 }
 
 function inScheda(t, scheda) {
+  if (scheda === 'perte') return false;
   if (scheda === 'tutti') return true;
   if (scheda === 'visti') return !!t.visto;
   if (scheda === 'guardando') return !t.visto && !!t.guardando;
@@ -60,6 +97,13 @@ function inScheda(t, scheda) {
 }
 
 /* ---------- Azioni ---------- */
+
+// Serie "seguita": il Lenovo avvisa quando esce una puntata o stagione nuova
+// (quelle in "Sto guardando" sono sempre seguite).
+function toggleSegui(t) {
+  t.segui = !t.segui;
+  salvaERidisegna();
+}
 
 function toggleGuardando(t) {
   t.guardando = !t.guardando;
@@ -71,6 +115,7 @@ function impostaVisto(t, valore) {
   if (!valore && t.visto) {
     if (!confirm(`Togliere "${t.titolo}" dai visti?`)) return ridisegna();
     t.visto = null;
+    segnaTolto(t, 'visto');
   } else if (valore) {
     t.visto = adesso();
     t.guardando = false;
@@ -83,6 +128,7 @@ function toggleEpisodio(t, si, ei) {
   if (s.episodi[ei]) {
     if (!confirm(`Togliere la spunta all'episodio ${ei + 1} della stagione ${s.numero}?`)) return ridisegna();
     s.episodi[ei] = null;
+    segnaTolto(t, `${si + 1}-${ei + 1}`);
   } else {
     s.episodi[ei] = adesso();
     if (!t.visto) t.guardando = true;
@@ -175,6 +221,11 @@ form.addEventListener('submit', e => {
     conteggi = leggiConteggi(form.episodi.value);
     const persi = episodiPersi(conteggi, t.stagioni);
     if (persi > 0 && !confirm(`Così perderesti ${persi} episodi già spuntati. Continuare?`)) return;
+    if (persi > 0) {
+      (t.stagioni || []).forEach((s, i) => s.episodi.forEach((v, j) => {
+        if (v && j >= (conteggi[i] || 0)) segnaTolto(t, `${i + 1}-${j + 1}`);
+      }));
+    }
   }
 
   const titoloCambiato = esistente && esistente.titolo !== titolo;
@@ -294,14 +345,20 @@ async function aggiornaDaFonte(t) {
   }
 }
 
+// Il Lenovo ha visto uscire una puntata dopo l'ultimo aggiornamento di questa serie.
+function novitaDalLenovo(t) {
+  const s = lenovo.avvisi && lenovo.avvisi.serie && lenovo.avvisi.serie[t.fonte.id];
+  return !!(s && s.ultimo && s.ultimo > (t.dettagliAggiornati || ''));
+}
+
 async function arricchisciTutti() {
   if (!fontiAttive()) return;
   const ora = Date.now();
   for (const t of [...dati.titoli]) {
     if (!t.fonte) {
       if (!t.fonteCercata || ora - Date.parse(t.fonteCercata) > RIPROVA_MS) await arricchisci(t);
-    } else if (t.tipo === 'serie' && !t.visto && t.fonte.fonte === 'tvmaze'
-      && ora - Date.parse(t.dettagliAggiornati || 0) > AGGIORNA_MS) {
+    } else if (t.tipo === 'serie' && t.fonte.fonte === 'tvmaze'
+      && ((!t.visto && ora - Date.parse(t.dettagliAggiornati || 0) > AGGIORNA_MS) || novitaDalLenovo(t))) {
       await aggiornaDaFonte(t);
     }
   }
@@ -419,13 +476,21 @@ function el(tag, props = {}, ...figli) {
 function ridisegna() {
   // Schede in alto
   document.getElementById('schede').replaceChildren(...SCHEDE.map(s => {
-    const n = dati.titoli.filter(t => inScheda(t, s.id)).length;
+    const n = s.id === 'perte' ? consigliVisibili().length : dati.titoli.filter(t => inScheda(t, s.id)).length;
     return el('button', {
       class: 'scheda' + (stato.scheda === s.id ? ' attiva' : ''),
       'aria-current': stato.scheda === s.id ? 'page' : null,
       onclick: () => { stato.scheda = s.id; ridisegna(); }
     }, s.nome, el('span', { class: 'conta' }, n));
   }));
+
+  aggiornaStatoSync();
+  const perTe = stato.scheda === 'perte';
+  document.querySelector('.filtri').hidden = perTe;
+  if (perTe) {
+    document.getElementById('vuoto').hidden = true;
+    return document.getElementById('lista').replaceChildren(schedaPerTe());
+  }
 
   // Chip dei generi
   const tuttiGeneri = [...new Set(dati.titoli.flatMap(t => t.generi || []))].sort((a, b) => a.localeCompare(b, 'it'));
@@ -474,6 +539,7 @@ function cartella(t) {
         el('span', { class: 'badge' }, serie ? 'Serie' : 'Film'),
         (t.generi || []).map(g => el('span', { class: 'genere' }, g))),
       piattaforme(t),
+      piattaformeItalia(t),
       t.descrizione ? el('p', {
         class: 'descrizione' + (stato.aperti.has('d:' + t.id) ? ' estesa' : ''),
         onclick: () => { const k = 'd:' + t.id; stato.aperti.has(k) ? stato.aperti.delete(k) : stato.aperti.add(k); ridisegna(); }
@@ -495,6 +561,7 @@ function cartella(t) {
           class: 'btn-link',
           onclick: () => { aperto ? stato.aperti.delete(t.id) : stato.aperti.add(t.id); ridisegna(); }
         }, `Episodi ${visti}/${tot} ${aperto ? '▲' : '▼'}`) : null,
+        serie ? bottoneAvvisi(t) : null,
         el('button', { class: 'btn-icona', 'aria-label': 'Modifica', onclick: () => apriModulo(t) }, '✎')),
       aperto ? episodi(t) : null));
 }
@@ -535,6 +602,150 @@ function piattaforme(t) {
   }));
 }
 
+function bottoneAvvisi(t) {
+  const sempre = !!t.guardando && !t.visto;
+  const attivo = sempre || !!t.segui;
+  return el('button', {
+    class: 'btn-avvisi' + (attivo ? ' attivo' : ''),
+    'aria-pressed': String(attivo),
+    disabled: sempre,
+    title: sempre ? 'Attivi perché la stai guardando' : 'Avvisami quando esce una puntata o stagione nuova',
+    onclick: () => toggleSegui(t)
+  }, attivo ? '🔔 Avvisi' : '🔕 Avvisi');
+}
+
+// Dove guardarlo in Italia: preparato dal Lenovo con TMDB (dati di JustWatch).
+const TIPI_OFFERTA = [
+  ['abbonamento', 'Incluso in'], ['gratis', 'Gratis su'], ['pubblicita', 'Gratis con pubblicità su'],
+  ['noleggio', 'Noleggio (costo extra) su'], ['acquisto', 'Acquisto (costo extra) su']
+];
+
+function piattaformeItalia(t) {
+  const tutte = lenovo.piattaforme && lenovo.piattaforme.titoli;
+  const p = tutte && tutte[t.id];
+  const righe = p ? TIPI_OFFERTA.filter(([k]) => !vuoto(p[k])).map(([k, nome]) => `${nome} ${p[k].join(', ')}`) : [];
+  if (!righe.length) return el('p', { class: 'italia muto' }, 'In Italia: non disponibile');
+  const link = p.link && /^https:\/\//.test(p.link)
+    ? el('a', { href: p.link, target: '_blank', rel: 'noopener noreferrer' }, 'JustWatch') : 'JustWatch';
+  return el('p', { class: 'italia' }, el('strong', {}, 'In Italia: '), righe.join(' · '),
+    el('small', { class: 'muto' }, ' (dati ', link, ')'));
+}
+
+/* ---------- Per te: consigli di Gemini preparati dal Lenovo ---------- */
+
+const normalizzaTitolo = s => String(s || '').toLowerCase().normalize('NFD')
+  .replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+
+function consigliVisibili() {
+  const c = lenovo.consigli && Array.isArray(lenovo.consigli.titoli) ? lenovo.consigli.titoli : [];
+  const presenti = new Set(dati.titoli.flatMap(t => [t.titolo, t.fonte && t.fonte.nomeOriginale].map(normalizzaTitolo)));
+  const nascosti = new Set((dati.nascosti || []).map(normalizzaTitolo));
+  return c.filter(x => x && x.titolo && ![x.titolo, x.titoloOriginale].some(n => n && (presenti.has(normalizzaTitolo(n)) || nascosti.has(normalizzaTitolo(n)))));
+}
+
+function aggiungiConsiglio(c) {
+  const t = {
+    id: nuovoId(), aggiunto: adesso(), visto: null, guardando: false, stagioni: [], piattaforme: [],
+    titolo: c.titolo, tipo: c.tipo === 'serie' ? 'serie' : 'film', sezione: '', generi: [],
+    note: c.motivo ? 'Consigliato: ' + c.motivo : ''
+  };
+  dati.titoli.push(t);
+  salvaERidisegna();
+  arricchisci(t);
+}
+
+function nascondiConsiglio(c) {
+  dati.nascosti = [...(dati.nascosti || []), c.titolo].slice(-300);
+  salvaERidisegna();
+}
+
+function schedaPerTe() {
+  const lista = consigliVisibili();
+  const c = lenovo.consigli;
+  const testa = el('p', { class: 'muto perte-testa' }, c && c.aggiornato
+    ? `Scelti da ${c.fonte || 'Gemini'} in base a quello che hai visto · aggiornati il ${new Date(c.aggiornato).toLocaleDateString('it-IT')}`
+    : 'I consigli li prepara il Lenovo, una volta al giorno, in base ai titoli che hai visto.');
+  if (!lista.length) {
+    const motivo = !window.Sync || !Sync.haChiave() || ['noaccesso', 'nochiave', 'chiavescaduta'].includes(statoSync.codice)
+      ? 'Per avere i consigli serve la copia nel tuo archivio (vedi in fondo alla pagina).'
+      : c && c.titoli && c.titoli.length ? 'Hai già aggiunto o scartato tutti i consigli: domani ne arrivano di nuovi.'
+        : 'Ancora nessun consiglio: arrivano entro un giorno. Più titoli segni come visti, più sono precisi.';
+    return el('section', { class: 'gruppo' }, testa, el('p', { class: 'vuoto' }, motivo));
+  }
+  return el('section', { class: 'gruppo' }, testa, lista.map(x =>
+    el('article', { class: 'card consiglio' },
+      el('div', { class: 'corpo' },
+        el('h3', {}, x.titolo, x.anno ? el('small', {}, ` (${x.anno})`) : null),
+        el('div', { class: 'meta' }, el('span', { class: 'badge' }, x.tipo === 'serie' ? 'Serie' : 'Film'),
+          x.titoloOriginale && normalizzaTitolo(x.titoloOriginale) !== normalizzaTitolo(x.titolo)
+            ? el('span', { class: 'muto' }, x.titoloOriginale) : null),
+        x.motivo ? el('p', { class: 'motivo' }, x.motivo) : null,
+        el('div', { class: 'azioni' },
+          el('button', { class: 'btn-primario', onclick: () => aggiungiConsiglio(x) }, '+ Da vedere'),
+          el('button', { class: 'btn-link', onclick: () => nascondiConsiglio(x) }, 'No, grazie'))))));
+}
+
+/* ---------- Copia nell'archivio privato (sync.js) ---------- */
+
+const statoSync = { codice: null, quando: null, inCorso: false, ancora: false };
+let timerSync = null;
+
+function programmaSync() {
+  if (!window.Sync) return;
+  clearTimeout(timerSync);
+  timerSync = setTimeout(sincronizzaOra, 8000);
+}
+
+async function sincronizzaOra() {
+  clearTimeout(timerSync);
+  timerSync = null;
+  if (!window.Sync) return;
+  if (statoSync.inCorso) { statoSync.ancora = true; return; }
+  statoSync.inCorso = true;
+  try {
+    const r = await Sync.sincronizza(dati);
+    statoSync.codice = r.stato;
+    if (r.stato === 'ok') statoSync.quando = new Date();
+    // Se Otto ha cambiato qualcosa mentre si copiava, l'unione tiene anche quello
+    // (e la sua modifica parte con la prossima copia, già programmata).
+    if (r.dati) { dati = Sync.unisci(dati, r.dati); salvaDati(true); }
+    if (r.stato === 'ok') {
+      const l = await Sync.leggiLenovo();
+      if (l) {
+        for (const k of ['piattaforme', 'consigli', 'avvisi']) if (l[k] !== undefined) lenovo[k] = l[k];
+        try { localStorage.setItem(CHIAVE_LENOVO, JSON.stringify(lenovo)); } catch (e) { /* solo cache */ }
+      }
+    }
+  } catch (e) {
+    statoSync.codice = 'rete';
+    console.warn('Copia nell\'archivio non riuscita (riproverò)', e);
+  } finally {
+    statoSync.inCorso = false;
+  }
+  ridisegna();
+  if (statoSync.ancora) { statoSync.ancora = false; programmaSync(); }
+  else if (statoSync.codice === 'ok') arricchisciTutti();
+}
+
+const TESTI_SYNC = {
+  nochiave: 'Copia nell\'archivio non attiva: apri prima l\'app Centrale su questo telefono e inserisci la chiave.',
+  chiavescaduta: 'Copia nell\'archivio ferma: la chiave della Centrale è scaduta. Rinnovala nell\'app Centrale.',
+  noaccesso: 'Copia nell\'archivio ferma: la chiave della Centrale non vede ancora l\'archivio della Watchlist (vedi "Da fare" nella Centrale).',
+  illeggibile: 'Copia nell\'archivio ferma: il file nell\'archivio non è leggibile. I tuoi dati sul telefono sono al sicuro.',
+  bloccato: 'Copia nell\'archivio fermata per sicurezza: avrebbe tolto dei visti. I tuoi dati sul telefono sono al sicuro.',
+  rete: 'Copia nell\'archivio non riuscita (niente rete?): riprovo da sola.'
+};
+
+function aggiornaStatoSync() {
+  const box = document.getElementById('stato-sync');
+  if (!box) return;
+  const c = statoSync.codice;
+  box.className = 'stato-sync' + (c && c !== 'ok' ? ' avviso' : '');
+  box.textContent = !window.Sync ? '' : c === 'ok'
+    ? `Copia nel tuo archivio privato: aggiornata alle ${statoSync.quando.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}`
+    : c ? TESTI_SYNC[c] || '' : (Sync.haChiave() ? 'Copia nel tuo archivio privato: controllo…' : TESTI_SYNC.nochiave);
+}
+
 function episodi(t) {
   return el('div', { class: 'episodi' }, t.stagioni.map((s, si) => {
     if (!s.episodi.length) return null;
@@ -562,10 +773,21 @@ if (fontiAttive()) {
       el('a', { href: c.link, target: '_blank', rel: 'noopener noreferrer' }, c.nome), ` (${c.cosa})`]),
     ', licenza CC BY-SA.');
 }
+// Credito richiesto da TMDB e JustWatch per i dati sulle piattaforme.
+document.getElementById('crediti-tmdb').replaceChildren(
+  'Piattaforme in Italia: dati di ', el('a', { href: 'https://www.justwatch.com/it', target: '_blank', rel: 'noopener noreferrer' }, 'JustWatch'),
+  ' tramite ', el('a', { href: 'https://www.themoviedb.org/', target: '_blank', rel: 'noopener noreferrer' }, 'TMDB'),
+  '. Questo prodotto usa l\'API di TMDB ma non è approvato né certificato da TMDB. Consigli "Per te": Gemini.');
 
 if (dati.titoli.some(t => inScheda(t, 'guardando'))) stato.scheda = 'guardando';
+if (location.hash === '#perte') stato.scheda = 'perte'; // link diretto alla scheda "Per te"
 ridisegna();
-arricchisciTutti();
+if (window.Sync && Sync.haChiave()) sincronizzaOra(); else arricchisciTutti();
+// Uscendo dall'app la copia parte subito (non aspetta gli 8 secondi).
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && timerSync) sincronizzaOra();
+  else if (document.visibilityState === 'visible' && window.Sync && Sync.haChiave()) programmaSync();
+});
 
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator) {
