@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14161c">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Watchlist</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icona.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="testata">
+    <h1>Watchlist <small id="versione" class="versione"></small></h1>
+    <button id="btn-aggiungi" class="btn-primario">+ Aggiungi</button>
+  </header>
+
+  <nav id="schede" class="schede" aria-label="Sezioni"></nav>
+
+  <div class="filtri">
+    <input id="cerca" type="search" placeholder="Cerca titolo…" autocomplete="off">
+    <div id="generi" class="chips" aria-label="Filtra per genere"></div>
+  </div>
+
+  <main id="lista"></main>
+  <p id="vuoto" class="vuoto" hidden></p>
+
+  <footer class="piede">
+    <button id="btn-esporta" class="btn-link">Salva una copia</button>
+    <label class="btn-link">Ripristina copia
+      <input id="file-importa" type="file" accept="application/json,.json" hidden>
+    </label>
+    <p id="crediti" class="crediti"></p>
+  </footer>
+
+  <dialog id="scelta">
+    <form id="form-scelta">
+      <h2>Scegli il titolo giusto</h2>
+      <div class="riga-cerca">
+        <input name="testo" type="search" maxlength="200" autocomplete="off" aria-label="Titolo da cercare">
+        <button type="submit" class="btn-primario">Cerca</button>
+      </div>
+      <div id="candidati" class="candidati"></div>
+      <div class="modulo-azioni">
+        <span class="spazio"></span>
+        <button type="button" id="btn-chiudi-scelta" class="btn-link">Chiudi</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="modulo">
+    <form id="form-titolo" method="dialog">
+      <h2 id="modulo-titolo">Aggiungi</h2>
+      <label>Titolo
+        <input name="titolo" required maxlength="200" autocomplete="off">
+      </label>
+      <label>Tipo
+        <select name="tipo">
+          <option value="film">Film</option>
+          <option value="serie">Serie</option>
+        </select>
+      </label>
+      <label>Sezione <small>(es. Da vedere con amici, Classici…)</small>
+        <input name="sezione" list="elenco-sezioni" maxlength="60" autocomplete="off">
+        <datalist id="elenco-sezioni"></datalist>
+      </label>
+      <label>Generi <small>(separati da virgola)</small>
+        <input name="generi" maxlength="200" autocomplete="off" placeholder="Dramma, Commedia">
+      </label>
+      <label id="campo-episodi">Episodi per stagione <small>(es. 10, 8, 8)</small>
+        <input name="episodi" inputmode="numeric" maxlength="200" autocomplete="off">
+      </label>
+      <label>Note
+        <textarea name="note" rows="2" maxlength="1000"></textarea>
+      </label>
+      <div class="modulo-azioni">
+        <button type="button" id="btn-elimina" class="btn-pericolo">Elimina</button>
+        <span class="spazio"></span>
+        <button type="button" id="btn-annulla" class="btn-link">Annulla</button>
+        <button type="submit" class="btn-primario">Salva</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="fonti.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
