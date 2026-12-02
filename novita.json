@@ -1,4 +1,10 @@
 [
+ { "ver": "1.5.0", "il": "2026-12-02", "cosa": [
+   "Ogni titolo ha il tasto «Dove guardarlo»: apre JustWatch Italia con il titolo già scritto, così vedi subito le piattaforme vere. Accanto c'è anche «Google».",
+   "Gemini non cerca più su internet (costava): la sua indicazione sulle piattaforme compare solo come «da verificare», mai come certa.",
+   "Nuovo «Le mie piattaforme» in fondo: scegli una volta Netflix, Prime, Disney+, HBO Max ecc. I titoli che secondo la fonte sono lì si evidenziano e puoi filtrarli con «Sulle mie piattaforme».",
+   "Non devi pagare niente e non serve nessuna chiave."
+ ] },
  { "ver": "1.4.0", "il": "2026-12-02", "cosa": [
    "Non serve più nessuna chiave per sapere dove guardare un titolo: lo cerca Gemini sul computer di casa, una volta al giorno, con la ricerca Google.",
    "Sotto ogni titolo, «In Italia» mostra Netflix, Prime Video, Disney+ ecc. solo quando il dato è sicuro; altrimenti c'è scritto «non sicuro» (mai inventato).",
