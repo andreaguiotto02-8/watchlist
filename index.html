@@ -30,6 +30,7 @@
   <p id="vuoto" class="vuoto" hidden></p>
 
   <footer class="piede">
+    <button id="btn-mie" class="btn-link">Le mie piattaforme</button>
     <button id="btn-novita" class="btn-link">Novità</button>
     <button id="btn-esporta" class="btn-link">Salva una copia</button>
     <label class="btn-link">Ripristina copia
@@ -52,6 +53,15 @@
         <span class="spazio"></span>
         <button type="button" id="btn-chiudi-scelta" class="btn-link">Chiudi</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-mie">
+    <form method="dialog">
+      <h2>Le mie piattaforme</h2>
+      <p class="muto">Spunta quelle che hai. I titoli che, secondo la fonte, sono lì verranno evidenziati. Resta solo su questo telefono.</p>
+      <div id="elenco-mie"></div>
+      <div class="modulo-azioni"><span class="spazio"></span><button class="btn-primario">Fatto</button></div>
     </form>
   </dialog>
 
