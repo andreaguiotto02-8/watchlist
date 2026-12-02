@@ -2,7 +2,7 @@
 
 /* ---------- Dati (salvati solo sul telefono) ---------- */
 
-const VERSIONE_APP = '1.4.0'; // aumentare a ogni pubblicazione (anche in sw.js)
+const VERSIONE_APP = '1.5.0'; // aumentare a ogni pubblicazione (anche in sw.js)
 const CHIAVE = 'watchlist.dati.v1';
 const CHIAVE_LENOVO = 'watchlist.lenovo.v1'; // piattaforme, consigli e avvisi preparati dal Lenovo
 const SENZA_SEZIONE = 'Senza sezione';
@@ -14,7 +14,7 @@ const SCHEDE = [
   { id: 'perte', nome: 'Per te', vuoto: '' }
 ];
 
-const stato = { scheda: 'davedere', genere: null, cerca: '', aperti: new Set(), inModifica: null };
+const stato = { scheda: 'davedere', genere: null, soloMie: false, cerca: '', aperti: new Set(), inModifica: null };
 let dati = caricaDati();
 let lenovo = caricaLenovo();
 let istantanea = fotografa(dati); // per capire quali titoli sono cambiati (data "mod")
@@ -534,16 +534,25 @@ function ridisegna() {
   // Chip dei generi
   const tuttiGeneri = [...new Set(dati.titoli.flatMap(t => t.generi || []))].sort((a, b) => a.localeCompare(b, 'it'));
   if (stato.genere && !tuttiGeneri.includes(stato.genere)) stato.genere = null;
-  document.getElementById('generi').replaceChildren(...(tuttiGeneri.length ? [null, ...tuttiGeneri] : []).map(g =>
-    el('button', {
-      class: 'chip' + (stato.genere === g ? ' attiva' : ''),
-      onclick: () => { stato.genere = g; ridisegna(); }
-    }, g || 'Tutti i generi')));
+  const mie = miePiattaforme();
+  if (!mie.length) stato.soloMie = false;
+  document.getElementById('generi').replaceChildren(
+    mie.length ? el('button', {
+      class: 'chip chip-mie' + (stato.soloMie ? ' attiva' : ''),
+      'aria-pressed': String(stato.soloMie),
+      onclick: () => { stato.soloMie = !stato.soloMie; ridisegna(); }
+    }, '✓ Sulle mie piattaforme') : null,
+    ...(tuttiGeneri.length ? [null, ...tuttiGeneri] : []).map(g =>
+      el('button', {
+        class: 'chip' + (stato.genere === g ? ' attiva' : ''),
+        onclick: () => { stato.genere = g; ridisegna(); }
+      }, g || 'Tutti i generi')));
 
   // Elenco filtrato e raggruppato per sezione
   const q = stato.cerca.toLowerCase();
   const elenco = dati.titoli.filter(t => inScheda(t, stato.scheda)
     && (!stato.genere || (t.generi || []).includes(stato.genere))
+    && (!stato.soloMie || suMie(t).length)
     && (!q || t.titolo.toLowerCase().includes(q)));
 
   const gruppi = new Map();
@@ -570,7 +579,7 @@ function cartella(t) {
   const { tot, visti } = conteggioEpisodi(t);
   const aperto = stato.aperti.has(t.id);
   const serie = t.tipo === 'serie';
-  return el('article', { class: 'card' + (t.visto ? ' visto' : '') + (t.guardando ? ' in-corso' : '') },
+  return el('article', { class: 'card' + (t.visto ? ' visto' : '') + (t.guardando ? ' in-corso' : '') + (suMie(t).length ? ' su-mie' : '') },
     copertina(t),
     el('div', { class: 'corpo' },
       el('h3', {}, t.titolo, t.anno ? el('small', {}, ` (${t.anno})`) : null),
@@ -580,6 +589,7 @@ function cartella(t) {
       serie ? rigaStagioni(t, tot, visti) : null,
       piattaforme(t),
       piattaformeItalia(t),
+      rigaSuMie(t),
       t.descrizione ? el('p', {
         class: 'descrizione' + (stato.aperti.has('d:' + t.id) ? ' estesa' : ''),
         onclick: () => { const k = 'd:' + t.id; stato.aperti.has(k) ? stato.aperti.delete(k) : stato.aperti.add(k); ridisegna(); }
@@ -604,6 +614,9 @@ function cartella(t) {
         serie && !tot && fontiAttive() && !inLavorazione.has(t.id)
           ? el('button', { class: 'btn-link', onclick: () => { t.fonteCercata = null; arricchisci(t); ridisegna(); } }, 'Cerca episodi') : null,
         serie ? bottoneAvvisi(t) : null,
+        el('a', { class: 'btn-link btn-dove', href: urlGiustWatch(t), target: '_blank', rel: 'noopener noreferrer',
+          title: 'Apre JustWatch Italia con il titolo già cercato: vedi le piattaforme vere' }, '🔎 Dove guardarlo'),
+        el('a', { class: 'btn-link piccolo', href: urlGoogle(t), target: '_blank', rel: 'noopener noreferrer' }, 'Google'),
         el('button', { class: 'btn-icona', 'aria-label': 'Modifica', onclick: () => apriModulo(t) }, '✎')),
       aperto ? episodi(t) : null));
 }
@@ -669,7 +682,7 @@ function bottoneAvvisi(t) {
   }, attivo ? '🔔 Avvisi' : '🔕 Avvisi');
 }
 
-// Dove guardarlo in Italia: preparato ogni giorno dal Lenovo con Gemini e la ricerca Google.
+// Dove guardarlo in Italia: indicazione preparata dal Lenovo con Gemini (senza ricerca web: "da verificare").
 const TIPI_OFFERTA = [
   ['abbonamento', 'Incluso in'], ['gratis', 'Gratis su'], ['pubblicita', 'Gratis con pubblicità su'],
   ['noleggio', 'Noleggio (costo extra) su'], ['acquisto', 'Acquisto (costo extra) su']
@@ -680,12 +693,86 @@ function piattaformeItalia(t) {
   const p = tutte && tutte[t.id];
   // Solo i dati che Gemini ha verificato con la ricerca Google (certezza "sicuro") vengono mostrati.
   // Negli altri casi si scrive "non sicuro": mai inventare o andare a memoria.
-  if (!p || p.certezza !== 'sicuro') return el('p', { class: 'italia muto' }, 'In Italia: non sicuro');
+  if (!p || (p.certezza !== 'sicuro' && p.certezza !== 'da-verificare')) return el('p', { class: 'italia muto' }, 'In Italia: non sicuro');
   const righe = TIPI_OFFERTA.filter(([k]) => !vuoto(p[k])).map(([k, nome]) => `${nome} ${p[k].join(', ')}`);
+  // Gemini senza ricerca ricorda a memoria: mai mostrato come certo, sempre "da verificare".
+  if (p.certezza === 'da-verificare') {
+    if (!righe.length) return el('p', { class: 'italia muto' }, 'In Italia: non sicuro');
+    return el('p', { class: 'italia da-verificare' }, el('strong', {}, 'In Italia, da verificare: '), righe.join(' · '),
+      el('small', { class: 'muto' }, ' (indicazione di Gemini, può essere sbagliata: tocca «Dove guardarlo»)'));
+  }
   if (!righe.length) return el('p', { class: 'italia muto' }, 'In Italia: non risulta su nessuna piattaforma (dato di Gemini)');
   return el('p', { class: 'italia' }, el('strong', {}, 'In Italia: '), righe.join(' · '),
     el('small', { class: 'muto' }, ' (Gemini con ricerca Google)'));
 }
+
+/* ---------- Dove guardarlo + le mie piattaforme ---------- */
+
+const urlGiustWatch = t => 'https://www.justwatch.com/it/cerca?q=' + encodeURIComponent(t.titolo);
+const urlGoogle = t => 'https://www.google.com/search?q=' + encodeURIComponent(`${t.titolo} ${t.tipo === 'serie' ? 'serie tv' : 'film'} dove guardare in streaming Italia`);
+
+// Piattaforme tra cui Otto sceglie (una volta). "riconosci" abbina i nomi scritti dalle fonti.
+const PIATTAFORME_SCELTA = [
+  { id: 'netflix', nome: 'Netflix', riconosci: /netflix/ },
+  { id: 'prime', nome: 'Prime Video', riconosci: /prime video|amazon/ },
+  { id: 'disney', nome: 'Disney+', riconosci: /disney/ },
+  { id: 'hbo', nome: 'HBO Max', riconosci: /\bhbo\b|\bmax\b/ },
+  { id: 'apple', nome: 'Apple TV+', riconosci: /apple tv/ },
+  { id: 'paramount', nome: 'Paramount+', riconosci: /paramount/ },
+  { id: 'now', nome: 'NOW / Sky', riconosci: /\bnow\b|\bsky\b/ },
+  { id: 'discovery', nome: 'Discovery+', riconosci: /discovery/ },
+  { id: 'rai', nome: 'RaiPlay', riconosci: /rai ?play/ },
+  { id: 'mediaset', nome: 'Mediaset Infinity+', riconosci: /mediaset|infinity/ },
+  { id: 'youtube', nome: 'YouTube (gratis)', riconosci: /youtube/ }
+];
+const CHIAVE_MIE = 'watchlist.mie.piattaforme';
+
+function miePiattaforme() {
+  try {
+    const v = JSON.parse(localStorage.getItem(CHIAVE_MIE) || '[]');
+    return Array.isArray(v) ? v.filter(id => PIATTAFORME_SCELTA.some(p => p.id === id)) : [];
+  } catch (e) { return []; }
+}
+
+// Dove risulta il titolo: dalla fonte (TVmaze) e dall'indicazione di Gemini. Noleggio/acquisto non contano:
+// sono a pagamento extra. "origine" dice quanto fidarsi.
+function piattaformeDelTitolo(t) {
+  const trovate = [];
+  const aggiungi = (nome, origine) => {
+    const n = normalizzaTitolo(nome);
+    const p = PIATTAFORME_SCELTA.find(x => x.riconosci.test(n));
+    if (p && !trovate.some(x => x.id === p.id)) trovate.push({ id: p.id, nome: p.nome, origine });
+  };
+  (t.piattaforme || []).forEach(p => p && p.nome && aggiungi(p.nome, 'fonte'));
+  const g = lenovo.piattaforme && lenovo.piattaforme.titoli && lenovo.piattaforme.titoli[t.id];
+  if (g && (g.certezza === 'sicuro' || g.certezza === 'da-verificare')) {
+    for (const k of ['abbonamento', 'gratis', 'pubblicita']) (g[k] || []).forEach(n => aggiungi(n, g.certezza === 'sicuro' ? 'fonte' : 'gemini'));
+  }
+  return trovate;
+}
+
+const suMie = t => { const mie = miePiattaforme(); return mie.length ? piattaformeDelTitolo(t).filter(p => mie.includes(p.id)) : []; };
+
+function rigaSuMie(t) {
+  const s = suMie(t);
+  if (!s.length) return null;
+  const dubbio = s.every(p => p.origine === 'gemini');
+  return el('p', { class: 'su-mie-riga' + (dubbio ? ' da-verificare' : '') },
+    `✓ Sulle tue piattaforme: ${s.map(p => p.nome).join(', ')}`,
+    el('small', { class: 'muto' }, dubbio ? ' (da verificare: indicazione di Gemini)' : ` (secondo ${t.fonte ? t.fonte.nome : 'la fonte'})`));
+}
+
+document.getElementById('btn-mie').addEventListener('click', () => {
+  const scelte = new Set(miePiattaforme());
+  document.getElementById('elenco-mie').replaceChildren(...PIATTAFORME_SCELTA.map(p =>
+    el('label', { class: 'spunta riga-mia' },
+      el('input', { type: 'checkbox', checked: scelte.has(p.id), onchange: e => {
+        e.target.checked ? scelte.add(p.id) : scelte.delete(p.id);
+        localStorage.setItem(CHIAVE_MIE, JSON.stringify([...scelte]));
+        ridisegna();
+      } }), p.nome)));
+  document.getElementById('dlg-mie').showModal();
+});
 
 /* ---------- Per te: consigli di Gemini preparati dal Lenovo ---------- */
 
@@ -863,7 +950,7 @@ if (fontiAttive()) {
     ', licenza CC BY-SA.');
 }
 document.getElementById('crediti-piattaforme').replaceChildren(
-  'Piattaforme in Italia e consigli «Per te»: Gemini con la ricerca Google. Se non è sicuro, l\'app scrive «non sicuro».');
+  'Piattaforme in Italia e consigli «Per te»: Gemini, senza ricerca su internet: le piattaforme sono solo un\'indicazione «da verificare». Per saperlo davvero usa «Dove guardarlo» (JustWatch).');
 
 if (dati.titoli.some(t => inScheda(t, 'guardando'))) stato.scheda = 'guardando';
 if (location.hash === '#perte') stato.scheda = 'perte'; // link diretto alla scheda "Per te"
