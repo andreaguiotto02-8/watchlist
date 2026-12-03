@@ -1,4 +1,7 @@
 [
+ { "ver": "1.6.0", "il": "2026-12-03", "cosa": [
+   "Nuovo aspetto e meno tocchi: barra in basso, spunta «Visto» sulla scheda, tasto per segnare il prossimo episodio; il resto è sotto ⋯."
+ ] },
  { "ver": "1.5.1", "il": "2026-12-03", "cosa": [
    "Controllo sulle nuove chiavi Gemini (quelle che iniziano con AQ): Watchlist non ha limiti sul formato e sul telefono non devi inserire nessuna chiave. Nell'app non cambia niente."
  ] },
