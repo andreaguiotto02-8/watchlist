@@ -1,4 +1,9 @@
 [
+ { "ver": "1.7.0", "il": "2026-12-03", "cosa": [
+   "La ricerca trova i titoli in tutte le liste e dice dove stanno.",
+   "Quando aggiungi un titolo lo vedi subito in «Da vedere».",
+   "Se la copia della lista è ferma, ora lo leggi in alto."
+ ] },
  { "ver": "1.6.0", "il": "2026-12-03", "cosa": [
    "Nuovo aspetto e meno tocchi: barra in basso, spunta «Visto» sulla scheda, tasto per segnare il prossimo episodio; il resto è sotto ⋯."
  ] },
