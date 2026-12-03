@@ -2,16 +2,21 @@
 
 /* ---------- Dati (salvati solo sul telefono) ---------- */
 
-const VERSIONE_APP = '1.5.1'; // aumentare a ogni pubblicazione (anche in sw.js)
+const VERSIONE_APP = '1.6.0'; // aumentare a ogni pubblicazione (anche in sw.js)
 const CHIAVE = 'watchlist.dati.v1';
 const CHIAVE_LENOVO = 'watchlist.lenovo.v1'; // piattaforme, consigli e avvisi preparati dal Lenovo
 const SENZA_SEZIONE = 'Senza sezione';
 const SCHEDE = [
-  { id: 'guardando', nome: 'Sto guardando', vuoto: 'Niente in corso. Premi "Sto guardando" su un titolo.' },
-  { id: 'davedere', nome: 'Da vedere', vuoto: 'Lista vuota. Premi "+ Aggiungi".' },
-  { id: 'visti', nome: 'Visti', vuoto: 'Ancora nessun titolo visto.' },
-  { id: 'tutti', nome: 'Tutti', vuoto: 'Lista vuota. Premi "+ Aggiungi".' },
-  { id: 'perte', nome: 'Per te', vuoto: '' }
+  { id: 'guardando', nome: 'Sto guardando', breve: 'Guardo', vuoto: 'Niente in corso.',
+    icona: '<path d="M7 5l12 7-12 7z"/>' },
+  { id: 'davedere', nome: 'Da vedere', breve: 'Da vedere', vuoto: 'Lista vuota.',
+    icona: '<path d="M6 4h12v16l-6-4-6 4z"/>' },
+  { id: 'visti', nome: 'Visti', breve: 'Visti', vuoto: 'Ancora nessun visto.',
+    icona: '<path d="M4 12l5 5L20 6"/>' },
+  { id: 'tutti', nome: 'Tutti', breve: 'Tutti', vuoto: 'Lista vuota.',
+    icona: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>' },
+  { id: 'perte', nome: 'Per te', breve: 'Per te', vuoto: '',
+    icona: '<path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z"/>' }
 ];
 
 const stato = { scheda: 'davedere', genere: null, soloMie: false, cerca: '', aperti: new Set(), inModifica: null };
@@ -193,6 +198,8 @@ function apriModulo(t) {
     form.episodi.value = (t.stagioni || []).map(s => s.episodi.length).join(', ');
     form.note.value = t.note || '';
   }
+  // Nuovo titolo: bastano nome e tipo. In modifica i dettagli sono già aperti.
+  document.getElementById('altri-dettagli').open = !!t;
   const sezioni = [...new Set(dati.titoli.map(x => x.sezione).filter(Boolean))].sort();
   document.getElementById('elenco-sezioni').replaceChildren(...sezioni.map(s => el('option', { value: s })));
   aggiornaCampoEpisodi();
@@ -272,7 +279,7 @@ form.addEventListener('submit', e => {
   if (!t.fonte) arricchisci(t);
 });
 
-form.tipo.addEventListener('change', aggiornaCampoEpisodi);
+form.addEventListener('change', aggiornaCampoEpisodi);
 document.getElementById('btn-annulla').addEventListener('click', () => dlg.close());
 document.getElementById('btn-elimina').addEventListener('click', () => {
   const t = dati.titoli.find(x => x.id === stato.inModifica);
@@ -513,14 +520,18 @@ function el(tag, props = {}, ...figli) {
 }
 
 function ridisegna() {
-  // Schede in alto
-  document.getElementById('schede').replaceChildren(...SCHEDE.map(s => {
-    const n = s.id === 'perte' ? consigliVisibili().length : dati.titoli.filter(t => inScheda(t, s.id)).length;
-    return el('button', {
-      class: 'scheda' + (stato.scheda === s.id ? ' attiva' : ''),
-      'aria-current': stato.scheda === s.id ? 'page' : null,
-      onclick: () => { stato.scheda = s.id; ridisegna(); }
-    }, s.nome, el('span', { class: 'conta' }, n));
+  // Stesso elenco di voci: in alto sul PC, in basso (con icone) sul telefono.
+  const quanti = s => s.id === 'perte' ? consigliVisibili().length : dati.titoli.filter(t => inScheda(t, s.id)).length;
+  const vai = s => () => { stato.scheda = s.id; ridisegna(); window.scrollTo(0, 0); };
+  const attuale = s => stato.scheda === s.id ? 'page' : null;
+  document.getElementById('schede').replaceChildren(...SCHEDE.map(s => el('button', {
+    class: 'scheda' + (stato.scheda === s.id ? ' act' : ''), 'aria-current': attuale(s), onclick: vai(s)
+  }, s.nome, el('span', { class: 'conta num' }, quanti(s)))));
+  document.getElementById('barra').replaceChildren(...SCHEDE.map(s => {
+    const b = el('button', { class: 'tab', 'aria-current': attuale(s), onclick: vai(s) });
+    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${s.icona}</svg>`; // testo fisso dell'app
+    b.append(el('span', {}, s.breve), el('small', { class: 'conta num' }, quanti(s)));
+    return b;
   }));
 
   aggiornaStatoSync();
@@ -536,17 +547,17 @@ function ridisegna() {
   if (stato.genere && !tuttiGeneri.includes(stato.genere)) stato.genere = null;
   const mie = miePiattaforme();
   if (!mie.length) stato.soloMie = false;
-  document.getElementById('generi').replaceChildren(
+  document.getElementById('generi').replaceChildren(...[
     mie.length ? el('button', {
-      class: 'chip chip-mie' + (stato.soloMie ? ' attiva' : ''),
+      class: 'chip chip-mie' + (stato.soloMie ? ' on' : ''),
       'aria-pressed': String(stato.soloMie),
       onclick: () => { stato.soloMie = !stato.soloMie; ridisegna(); }
     }, '✓ Sulle mie piattaforme') : null,
     ...(tuttiGeneri.length ? [null, ...tuttiGeneri] : []).map(g =>
       el('button', {
-        class: 'chip' + (stato.genere === g ? ' attiva' : ''),
+        class: 'chip' + (stato.genere === g ? ' on' : ''),
         onclick: () => { stato.genere = g; ridisegna(); }
-      }, g || 'Tutti i generi')));
+      }, g || 'Tutti i generi'))].filter(Boolean));
 
   // Elenco filtrato e raggruppato per sezione
   const q = stato.cerca.toLowerCase();
@@ -573,60 +584,80 @@ function ridisegna() {
   msgVuoto.hidden = elenco.length > 0;
   msgVuoto.textContent = (q || stato.genere) ? 'Nessun titolo con questi filtri.'
     : SCHEDE.find(s => s.id === stato.scheda).vuoto;
+  // Cercato un titolo che non c'è: si aggiunge da qui, col nome già scritto.
+  if (!elenco.length && q && !dati.titoli.some(t => t.titolo.toLowerCase() === q)) {
+    msgVuoto.append(el('button', { class: 'block', onclick: () => {
+      apriModulo(null); form.titolo.value = stato.cerca;
+    } }, `+ Aggiungi «${stato.cerca}»`));
+  }
 }
 
+// Il primo episodio non spuntato dopo l'ultimo visto (se non c'è, il primo rimasto indietro).
+function prossimoEpisodio(t) {
+  const tutti = (t.stagioni || []).flatMap((s, si) => s.episodi.map((v, ei) => ({ v, si, ei, stagione: s.numero })));
+  const ultimo = tutti.reduce((m, e, i) => e.v ? i : m, -1);
+  return tutti.slice(ultimo + 1).find(e => !e.v) || tutti.find(e => !e.v) || null;
+}
+
+function alterna(chiave) {
+  stato.aperti.has(chiave) ? stato.aperti.delete(chiave) : stato.aperti.add(chiave);
+  ridisegna();
+}
+
+// Sulla riga le azioni di tutti i giorni (1 tocco); il resto sta sotto "⋯".
 function cartella(t) {
   const { tot, visti } = conteggioEpisodi(t);
   const aperto = stato.aperti.has(t.id);
+  const altro = stato.aperti.has('m:' + t.id);
   const serie = t.tipo === 'serie';
-  return el('article', { class: 'card' + (t.visto ? ' visto' : '') + (t.guardando ? ' in-corso' : '') + (suMie(t).length ? ' su-mie' : '') },
+  const prossimo = serie && t.guardando && !t.visto ? prossimoEpisodio(t) : null;
+  return el('article', { class: 'card titolo' + (t.visto ? ' visto' : '') + (t.guardando ? ' in-corso' : '') + (suMie(t).length ? ' su-mie' : '') },
     copertina(t),
     el('div', { class: 'corpo' },
-      el('h3', {}, t.titolo, t.anno ? el('small', {}, ` (${t.anno})`) : null),
+      el('div', { class: 'testa' },
+        el('h3', {}, t.titolo, t.anno ? el('small', {}, ` (${t.anno})`) : null),
+        el('button', { class: 'btn-altro', 'aria-label': 'Altro', 'aria-expanded': String(altro), onclick: () => alterna('m:' + t.id) }, '⋯'),
+        el('button', {
+          class: 'chk' + (t.visto ? ' on' : ''), 'aria-pressed': String(!!t.visto),
+          'aria-label': t.visto ? 'Visto: togli' : 'Segna come visto', title: 'Visto',
+          onclick: () => impostaVisto(t, !t.visto)
+        }, t.visto ? '✓' : '')),
       el('div', { class: 'meta' },
-        el('span', { class: 'badge' }, serie ? 'Serie' : 'Film'),
-        (t.generi || []).map(g => el('span', { class: 'genere' }, g))),
+        el('span', { class: 'pill' }, serie ? 'Serie' : 'Film'),
+        (t.generi || []).map(g => el('span', { class: 'pill genere' }, g))),
       serie ? rigaStagioni(t, tot, visti) : null,
       piattaforme(t),
       piattaformeItalia(t),
       rigaSuMie(t),
-      t.descrizione ? el('p', {
-        class: 'descrizione' + (stato.aperti.has('d:' + t.id) ? ' estesa' : ''),
-        onclick: () => { const k = 'd:' + t.id; stato.aperti.has(k) ? stato.aperti.delete(k) : stato.aperti.add(k); ridisegna(); }
-      }, t.descrizione) : null,
-      t.note ? el('p', { class: 'note' }, t.note) : null,
-      rigaFonte(t),
-      serie && tot ? el('div', { class: 'barra', title: `${visti}/${tot} episodi` },
-        el('span', { style: `width:${Math.round(visti / tot * 100)}%` })) : null,
+      serie && tot ? el('div', { class: 'prog', title: `${visti}/${tot} episodi` },
+        el('i', { style: `width:${Math.round(visti / tot * 100)}%` })) : null,
       el('div', { class: 'azioni' },
-        t.visto ? null : el('button', {
-          class: 'btn-guardando' + (t.guardando ? ' attivo' : ''),
-          'aria-pressed': String(!!t.guardando),
-          onclick: () => toggleGuardando(t)
-        }, t.guardando ? '▶ Sto guardando' : 'Sto guardando'),
-        el('label', { class: 'spunta' },
-          el('input', { type: 'checkbox', checked: !!t.visto, onchange: e => impostaVisto(t, e.target.checked) }),
-          'Visto'),
-        serie && tot ? el('button', {
-          class: 'btn-link',
-          onclick: () => { aperto ? stato.aperti.delete(t.id) : stato.aperti.add(t.id); ridisegna(); }
-        }, `Episodi ${visti}/${tot} ${aperto ? '▲' : '▼'}`) : null,
+        prossimo ? el('button', { class: 'ok prossimo', onclick: () => toggleEpisodio(t, prossimo.si, prossimo.ei) },
+          `✓ S${prossimo.stagione} E${prossimo.ei + 1}`) : null,
+        t.visto || t.guardando ? null : el('button', { class: 'btn-guardando', onclick: () => toggleGuardando(t) }, '▶ Sto guardando'),
+        el('a', { class: 'btn btn-dove', href: urlGiustWatch(t), target: '_blank', rel: 'noopener noreferrer',
+          title: 'Apre JustWatch Italia con il titolo già cercato' }, 'Dove guardarlo'),
+        serie && tot ? el('button', { class: 'btn-episodi', 'aria-expanded': String(aperto), onclick: () => alterna(t.id) },
+          `Episodi ${visti}/${tot} ${aperto ? '▲' : '▼'}`) : null,
         serie && !tot && fontiAttive() && !inLavorazione.has(t.id)
-          ? el('button', { class: 'btn-link', onclick: () => { t.fonteCercata = null; arricchisci(t); ridisegna(); } }, 'Cerca episodi') : null,
-        serie ? bottoneAvvisi(t) : null,
-        el('a', { class: 'btn-link btn-dove', href: urlGiustWatch(t), target: '_blank', rel: 'noopener noreferrer',
-          title: 'Apre JustWatch Italia con il titolo già cercato: vedi le piattaforme vere' }, '🔎 Dove guardarlo'),
-        el('a', { class: 'btn-link piccolo', href: urlGoogle(t), target: '_blank', rel: 'noopener noreferrer' }, 'Google'),
-        el('button', { class: 'btn-icona', 'aria-label': 'Modifica', onclick: () => apriModulo(t) }, '✎')),
+          ? el('button', { onclick: () => { t.fonteCercata = null; arricchisci(t); ridisegna(); } }, 'Cerca episodi') : null),
+      el('div', { class: 'altro', hidden: !altro },
+        t.descrizione ? el('p', { class: 'descrizione' }, t.descrizione) : null,
+        el('div', { class: 'azioni' },
+          el('button', { onclick: () => apriModulo(t) }, '✎ Modifica'),
+          !t.visto && t.guardando ? el('button', { onclick: () => toggleGuardando(t) }, 'Non la guardo più') : null,
+          serie ? bottoneAvvisi(t) : null,
+          el('a', { class: 'btn piccolo', href: urlGoogle(t), target: '_blank', rel: 'noopener noreferrer' }, 'Google')),
+        rigaFonte(t)),
+      t.note ? el('p', { class: 'note' }, t.note) : null,
       aperto ? episodi(t) : null));
 }
-
 // "10 stagioni · 236 episodi · visti 12" (o cosa sta succedendo se i dati non ci sono ancora).
 function rigaStagioni(t, tot, visti) {
   const n = (t.stagioni || []).filter(s => s.episodi.length).length;
   if (!tot) {
     const testo = inLavorazione.has(t.id) ? 'Cerco stagioni ed episodi…'
-      : 'Stagioni ed episodi non ancora trovati: riprovo da solo, oppure premi ✎ e scrivili.';
+      : 'Stagioni ed episodi non ancora trovati: riprovo da solo (o ⋯ → Modifica).';
     return el('p', { class: 'stagioni-info muto' }, testo);
   }
   return el('p', { class: 'stagioni-info' },
@@ -699,7 +730,7 @@ function piattaformeItalia(t) {
   if (p.certezza === 'da-verificare') {
     if (!righe.length) return el('p', { class: 'italia muto' }, 'In Italia: non sicuro');
     return el('p', { class: 'italia da-verificare' }, el('strong', {}, 'In Italia, da verificare: '), righe.join(' · '),
-      el('small', { class: 'muto' }, ' (indicazione di Gemini, può essere sbagliata: tocca «Dove guardarlo»)'));
+      el('small', { class: 'muto' }, ' (Gemini, può sbagliare)'));
   }
   if (!righe.length) return el('p', { class: 'italia muto' }, 'In Italia: non risulta su nessuna piattaforma (dato di Gemini)');
   return el('p', { class: 'italia' }, el('strong', {}, 'In Italia: '), righe.join(' · '),
@@ -765,7 +796,7 @@ function rigaSuMie(t) {
 document.getElementById('btn-mie').addEventListener('click', () => {
   const scelte = new Set(miePiattaforme());
   document.getElementById('elenco-mie').replaceChildren(...PIATTAFORME_SCELTA.map(p =>
-    el('label', { class: 'spunta riga-mia' },
+    el('label', { class: 'riga-mia' },
       el('input', { type: 'checkbox', checked: scelte.has(p.id), onchange: e => {
         e.target.checked ? scelte.add(p.id) : scelte.delete(p.id);
         localStorage.setItem(CHIAVE_MIE, JSON.stringify([...scelte]));
@@ -810,22 +841,22 @@ function schedaPerTe() {
     : 'I consigli li prepara il Lenovo, una volta al giorno, in base ai titoli che hai visto.');
   if (!lista.length) {
     const motivo = !window.Sync || !Sync.haChiave() || ['noaccesso', 'nochiave', 'chiavescaduta'].includes(statoSync.codice)
-      ? 'Per avere i consigli serve la copia nel tuo archivio (vedi in fondo alla pagina).'
+      ? 'Per avere i consigli serve la copia nel tuo archivio (vedi in fondo).'
       : c && c.titoli && c.titoli.length ? 'Hai già aggiunto o scartato tutti i consigli: domani ne arrivano di nuovi.'
         : 'Ancora nessun consiglio: arrivano entro un giorno. Più titoli segni come visti, più sono precisi.';
     return el('section', { class: 'gruppo' }, testa, el('p', { class: 'vuoto' }, motivo));
   }
   return el('section', { class: 'gruppo' }, testa, lista.map(x =>
-    el('article', { class: 'card consiglio' },
+    el('article', { class: 'card titolo consiglio' },
       el('div', { class: 'corpo' },
         el('h3', {}, x.titolo, x.anno ? el('small', {}, ` (${x.anno})`) : null),
-        el('div', { class: 'meta' }, el('span', { class: 'badge' }, x.tipo === 'serie' ? 'Serie' : 'Film'),
+        el('div', { class: 'meta' }, el('span', { class: 'pill' }, x.tipo === 'serie' ? 'Serie' : 'Film'),
           x.titoloOriginale && normalizzaTitolo(x.titoloOriginale) !== normalizzaTitolo(x.titolo)
             ? el('span', { class: 'muto' }, x.titoloOriginale) : null),
         x.motivo ? el('p', { class: 'motivo' }, x.motivo) : null,
         el('div', { class: 'azioni' },
-          el('button', { class: 'btn-primario', onclick: () => aggiungiConsiglio(x) }, '+ Da vedere'),
-          el('button', { class: 'btn-link', onclick: () => nascondiConsiglio(x) }, 'No, grazie'))))));
+          el('button', { class: 'ok', onclick: () => aggiungiConsiglio(x) }, '+ Da vedere'),
+          el('button', { onclick: () => nascondiConsiglio(x) }, 'No, grazie'))))));
 }
 
 /* ---------- Copia nell'archivio privato (sync.js) ---------- */
@@ -921,23 +952,28 @@ async function caricaNovita() {
   const vista = localStorage.getItem(CHIAVE_NOVITA);
   // Chi apre l'app per la prima volta (lista vuota) non riceve l'avviso.
   if (!vista && !dati.titoli.length) return localStorage.setItem(CHIAVE_NOVITA, VERSIONE_APP);
-  if (!attuale || vista === VERSIONE_APP) return;
-  const box = document.getElementById('avviso-novita');
-  box.replaceChildren(
-    el('strong', {}, `Novità della versione ${VERSIONE_APP}`),
-    el('ul', {}, attuale.cosa.map(c => el('li', {}, c))),
-    el('button', { class: 'btn-link', onclick: () => { localStorage.setItem(CHIAVE_NOVITA, VERSIONE_APP); box.hidden = true; } }, 'Ho capito'));
-  box.hidden = false;
+  if (!attuale || vista === VERSIONE_APP || document.querySelector('dialog[open]')) return;
+  mostraNovita([attuale]); // da sola, una volta, solo la versione nuova
 }
 
-document.getElementById('btn-novita').addEventListener('click', () => {
-  document.getElementById('elenco-novita').replaceChildren(...(novita.length ? novita.map(n =>
-    el('section', { class: 'novita' }, el('h3', {}, `Versione ${n.ver}`, el('small', { class: 'muto' }, ` · ${n.il}`)),
+function mostraNovita(versioni) {
+  const nuova = versioni.length === 1;
+  document.getElementById('titolo-novita').textContent = nuova ? `Novità ${versioni[0].ver}` : 'Novità';
+  document.getElementById('elenco-novita').replaceChildren(...(versioni.length ? versioni.map(n =>
+    el('section', { class: 'novita' }, nuova ? null : el('h3', {}, `Versione ${n.ver}`, el('small', { class: 'muto' }, ` · ${n.il}`)),
       el('ul', {}, n.cosa.map(c => el('li', {}, c)))))
     : [el('p', { class: 'muto' }, 'Elenco non disponibile adesso.')]));
-  document.getElementById('dlg-novita').showModal();
-});
+  const d = document.getElementById('dlg-novita');
+  if (!d.open) d.showModal();
+  localStorage.setItem(CHIAVE_NOVITA, VERSIONE_APP); // vista: non si riapre da sola
+}
 
+document.getElementById('btn-novita').addEventListener('click', () => mostraNovita(novita));
+// Toccando fuori si chiudono (non il modulo: si perderebbe quello che si sta scrivendo).
+for (const id of ['dlg-novita', 'dlg-mie', 'scelta']) {
+  const d = document.getElementById(id);
+  d.addEventListener('click', e => { if (e.target === d) { ricercaN++; d.close(); } });
+}
 document.getElementById('cerca').addEventListener('input', e => { stato.cerca = e.target.value.trim(); ridisegna(); });
 
 /* ---------- Avvio ---------- */
