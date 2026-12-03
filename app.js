@@ -2,7 +2,7 @@
 
 /* ---------- Dati (salvati solo sul telefono) ---------- */
 
-const VERSIONE_APP = '1.6.0'; // aumentare a ogni pubblicazione (anche in sw.js)
+const VERSIONE_APP = '1.7.0'; // aumentare a ogni pubblicazione (anche in sw.js)
 const CHIAVE = 'watchlist.dati.v1';
 const CHIAVE_LENOVO = 'watchlist.lenovo.v1'; // piattaforme, consigli e avvisi preparati dal Lenovo
 const SENZA_SEZIONE = 'Senza sezione';
@@ -273,11 +273,23 @@ form.addEventListener('submit', e => {
   }
   if (titoloCambiato && !t.fonte) t.fonteCercata = null;
 
-  if (!esistente) dati.titoli.push(t);
+  if (!esistente) {
+    dati.titoli.push(t);
+    mostraNuovo();
+  }
   dlg.close();
   salvaERidisegna();
   if (!t.fonte) arricchisci(t);
 });
+
+// Appena aggiunto un titolo deve vedersi: si passa a "Da vedere" e si tolgono ricerca e filtri.
+function mostraNuovo() {
+  if (stato.scheda !== 'tutti') stato.scheda = 'davedere';
+  stato.cerca = '';
+  stato.genere = null;
+  stato.soloMie = false;
+  document.getElementById('cerca').value = '';
+}
 
 form.addEventListener('change', aggiornaCampoEpisodi);
 document.getElementById('btn-annulla').addEventListener('click', () => dlg.close());
@@ -561,7 +573,8 @@ function ridisegna() {
 
   // Elenco filtrato e raggruppato per sezione
   const q = stato.cerca.toLowerCase();
-  const elenco = dati.titoli.filter(t => inScheda(t, stato.scheda)
+  // Cercando si guarda in tutte le liste, non solo nella scheda aperta.
+  const elenco = dati.titoli.filter(t => (q || inScheda(t, stato.scheda))
     && (!stato.genere || (t.generi || []).includes(stato.genere))
     && (!stato.soloMie || suMie(t).length)
     && (!q || t.titolo.toLowerCase().includes(q)));
@@ -623,6 +636,7 @@ function cartella(t) {
           onclick: () => impostaVisto(t, !t.visto)
         }, t.visto ? '✓' : '')),
       el('div', { class: 'meta' },
+        stato.cerca ? el('span', { class: 'pill dove-sta' }, t.visto ? 'Visto' : t.guardando ? 'Sto guardando' : 'Da vedere') : null,
         el('span', { class: 'pill' }, serie ? 'Serie' : 'Film'),
         (t.generi || []).map(g => el('span', { class: 'pill genere' }, g))),
       serie ? rigaStagioni(t, tot, visti) : null,
@@ -904,7 +918,7 @@ async function sincronizzaOra() {
 const TESTI_SYNC = {
   nochiave: 'Copia nell\'archivio non attiva: apri prima l\'app Centrale su questo telefono e inserisci la chiave.',
   chiavescaduta: 'Copia nell\'archivio ferma: la chiave della Centrale è scaduta. Rinnovala nell\'app Centrale.',
-  noaccesso: 'Copia nell\'archivio ferma: la chiave della Centrale non vede ancora l\'archivio della Watchlist (vedi "Da fare" nella Centrale).',
+  noaccesso: 'Copia della lista ferma: niente avvisi di puntate nuove né consigli. La chiave della Centrale non apre l\'archivio della Watchlist.',
   illeggibile: 'Copia nell\'archivio ferma: il file nell\'archivio non è leggibile. I tuoi dati sul telefono sono al sicuro.',
   bloccato: 'Copia nell\'archivio fermata per sicurezza: avrebbe tolto dei visti. I tuoi dati sul telefono sono al sicuro.',
   rete: 'Copia nell\'archivio non riuscita (niente rete?): riprovo da sola.'
@@ -913,8 +927,14 @@ const TESTI_SYNC = {
 function aggiornaStatoSync() {
   const box = document.getElementById('stato-sync');
   if (!box) return;
-  const c = statoSync.codice;
+  const c = statoSync.codice || (window.Sync && !Sync.haChiave() ? 'nochiave' : null);
   box.className = 'stato-sync' + (c && c !== 'ok' ? ' avviso' : '');
+  // Se la copia è ferma e serve Otto, l'avviso sta in alto; altrimenti resta in fondo.
+  if (['nochiave', 'chiavescaduta', 'noaccesso', 'illeggibile', 'bloccato'].includes(c)) {
+    document.querySelector('header.top').after(box);
+  } else {
+    document.querySelector('.piede details').before(box);
+  }
   box.textContent = !window.Sync ? '' : c === 'ok'
     ? `Copia nel tuo archivio privato: aggiornata alle ${statoSync.quando.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}`
     : c ? TESTI_SYNC[c] || '' : (Sync.haChiave() ? 'Copia nel tuo archivio privato: controllo…' : TESTI_SYNC.nochiave);
