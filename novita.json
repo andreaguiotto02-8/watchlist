@@ -1,4 +1,7 @@
 [
+ { "ver": "1.5.1", "il": "2026-12-03", "cosa": [
+   "Controllo sulle nuove chiavi Gemini (quelle che iniziano con AQ): Watchlist non ha limiti sul formato e sul telefono non devi inserire nessuna chiave. Nell'app non cambia niente."
+ ] },
  { "ver": "1.5.0", "il": "2026-12-02", "cosa": [
    "Ogni titolo ha il tasto «Dove guardarlo»: apre JustWatch Italia con il titolo già scritto, così vedi subito le piattaforme vere. Accanto c'è anche «Google».",
    "Gemini non cerca più su internet (costava): la sua indicazione sulle piattaforme compare solo come «da verificare», mai come certa.",
