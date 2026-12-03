@@ -83,6 +83,7 @@ main { padding: 10px 12px 0; }
 .stato-sync { margin: 0 0 10px; text-align: center; font-size: .8em; color: var(--mu); }
 .stato-sync:empty { display: none; }
 .stato-sync.avviso { color: var(--ye); }
+header.top + .stato-sync { margin: 10px auto 0; padding: 0 12px; }
 .crediti { font-size: .8em; color: var(--mu); }
 .crediti a { color: var(--mu); }
 
