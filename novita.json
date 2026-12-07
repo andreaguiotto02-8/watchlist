@@ -1,4 +1,8 @@
 [
+ { "ver": "1.8.0", "il": "2026-12-07", "cosa": [
+   "Riparata la copia della lista: ora arriva al computer di casa, quindi ripartono avvisi delle puntate nuove e consigli «Per te».",
+   "Se la copia si ferma, l'avviso giallo dice una sola cosa da fare."
+ ] },
  { "ver": "1.7.0", "il": "2026-12-03", "cosa": [
    "La ricerca trova i titoli in tutte le liste e dice dove stanno.",
    "Quando aggiungi un titolo lo vedi subito in «Da vedere».",
