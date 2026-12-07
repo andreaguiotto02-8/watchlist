@@ -1,11 +1,12 @@
 'use strict';
 /*
- * Sincronizzazione con l'archivio PRIVATO andreaguiotto02-8/watchlist-data.
+ * Sincronizzazione con l'archivio PRIVATO andreaguiotto02-8/centrale-data, cartella watchlist/.
+ * (La chiave che sta sul telefono apre solo quell'archivio: un archivio a parte non si apriva mai.)
  *
  * - Usa la chiave della Centrale già salvata su questo telefono (localStorage "centrale_chiave",
  *   stesso sito github.io): nessuna chiave in questo file né in git.
  * - dati.json = la lista di Otto. Prima di OGNI scrittura la versione nell'archivio viene copiata
- *   in copie/AAAA-MM-GG_HH-MM-SS.json (e comunque GitHub tiene tutta la storia).
+ *   in copie/AAAA-MM-GG.json, una al giorno (e comunque GitHub tiene tutta la storia).
  * - Le due versioni (telefono e archivio) vengono UNITE, mai sostituite: un visto o un episodio
  *   spuntato resta finché Otto non lo toglie lui (con conferma); i titoli si uniscono.
  * - lenovo/*.json = file scritti dal Lenovo (piattaforme, avvisi, consigli): qui solo letti.
@@ -16,8 +17,9 @@
  *   Sync.leggiLenovo()          -> { piattaforme, consigli, avvisi } o null
  */
 (function () {
-  const REPO = 'andreaguiotto02-8/watchlist-data';
+  const REPO = 'andreaguiotto02-8/centrale-data';
   const API = 'https://api.github.com/repos/' + REPO;
+  const CARTELLA = '/contents/watchlist/';
   const CHIAVE_CENTRALE = 'centrale_chiave';
   const ATTESA_MS = 15000;
 
@@ -120,7 +122,7 @@
   const daBase64 = b64 => new TextDecoder().decode(Uint8Array.from(atob(b64.replace(/\s/g, '')), c => c.charCodeAt(0)));
 
   async function leggiFile(percorso) {
-    const r = await chiama('/contents/' + percorso);
+    const r = await chiama(CARTELLA + percorso);
     if (r.status === 404) return { manca: true };
     if (!r.ok) throw Object.assign(new Error('lettura ' + r.status), { codice: r.status });
     const j = await r.json();
@@ -130,12 +132,12 @@
   async function scriviFile(percorso, testo, sha, messaggio) {
     const corpo = { message: messaggio, content: aBase64(testo) };
     if (sha) corpo.sha = sha;
-    const r = await chiama('/contents/' + percorso, { method: 'PUT', body: JSON.stringify(corpo) });
+    const r = await chiama(CARTELLA + percorso, { method: 'PUT', body: JSON.stringify(corpo) });
     if (!r.ok) throw Object.assign(new Error('scrittura ' + r.status), { codice: r.status });
     return (await r.json()).content.sha;
   }
 
-  const timbro = () => new Date().toISOString().slice(0, 19).replace('T', '_').replace(/:/g, '-');
+  const oggi = () => new Date().toISOString().slice(0, 10);
   // Visti ed episodi dell'archivio che sparirebbero SENZA che Otto li abbia tolti: deve essere 0.
   function perditeNonVolute(prima, dopo) {
     const nuovi = new Map((dopo.titoli || []).map(t => [t.id, t]));
@@ -156,7 +158,17 @@
 
   let accessoVerificato = false;
 
+  // Un rifiuto della chiave (anche solo in scrittura) non va scambiato per "manca la rete".
   async function sincronizza(locale) {
+    try { return await copiaLista(locale); }
+    catch (e) {
+      if (e.codice === 401) return { dati: null, stato: 'chiavescaduta' };
+      if (e.codice === 403 || e.codice === 404) { accessoVerificato = false; return { dati: null, stato: 'noaccesso' }; }
+      throw e;
+    }
+  }
+
+  async function copiaLista(locale) {
     if (!chiave()) return { dati: null, stato: 'nochiave' };
     if (!accessoVerificato) {
       const r = await chiama('');
@@ -184,11 +196,16 @@
       if (remoto && perditeNonVolute(remoto, uniti) > 0) return { dati: null, stato: 'bloccato' };
       if (perditeNonVolute(locale, uniti) > 0) return { dati: null, stato: 'bloccato' };
       try {
-        if (remoto) await scriviFile(`copie/${timbro()}.json`, f.testo, null, 'Watchlist: copia di sicurezza prima di aggiornare');
+        if (remoto) {
+          // 422 = la copia di oggi c'è già: resta quella (stato prima della prima modifica del giorno).
+          try { await scriviFile(`copie/${oggi()}.json`, f.testo, null, 'Watchlist: copia di sicurezza prima di aggiornare'); }
+          catch (e) { if (e.codice !== 422) throw e; }
+        }
         await scriviFile('dati.json', testo, f.sha, 'Watchlist: lista aggiornata dal telefono');
         return { dati: cambiaLocale ? uniti : null, stato: 'ok' };
       } catch (e) {
-        if (e.codice === 409 || e.codice === 422) continue; // cambiata nel frattempo: rileggo e riunisco
+        // Cambiata nel frattempo (o archivio occupato): aspetto un attimo, rileggo e riunisco.
+        if (e.codice === 409 || e.codice === 422) { await new Promise(ok => setTimeout(ok, 1000 * (tentativo + 1))); continue; }
         throw e;
       }
     }
