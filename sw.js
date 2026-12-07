@@ -1,6 +1,6 @@
 'use strict';
 // Rende l'app utilizzabile anche senza rete. Cambiare VERSIONE a ogni aggiornamento dei file.
-const VERSIONE = 'watchlist-v1.7.0';
+const VERSIONE = 'watchlist-v1.8.0';
 const FILE = ['./', './index.html', './design.css', './style.css', './app.js', './fonti.js', './sync.js', './manifest.webmanifest', './icona.svg', './novita.json'];
 
 self.addEventListener('install', e => {
