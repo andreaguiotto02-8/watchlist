@@ -2,7 +2,7 @@
 
 /* ---------- Dati (salvati solo sul telefono) ---------- */
 
-const VERSIONE_APP = '1.7.0'; // aumentare a ogni pubblicazione (anche in sw.js)
+const VERSIONE_APP = '1.8.0'; // aumentare a ogni pubblicazione (anche in sw.js)
 const CHIAVE = 'watchlist.dati.v1';
 const CHIAVE_LENOVO = 'watchlist.lenovo.v1'; // piattaforme, consigli e avvisi preparati dal Lenovo
 const SENZA_SEZIONE = 'Senza sezione';
@@ -855,7 +855,7 @@ function schedaPerTe() {
     : 'I consigli li prepara il Lenovo, una volta al giorno, in base ai titoli che hai visto.');
   if (!lista.length) {
     const motivo = !window.Sync || !Sync.haChiave() || ['noaccesso', 'nochiave', 'chiavescaduta'].includes(statoSync.codice)
-      ? 'Per avere i consigli serve la copia nel tuo archivio (vedi in fondo).'
+      ? 'Per avere i consigli serve la copia nel tuo archivio (vedi l\'avviso in alto).'
       : c && c.titoli && c.titoli.length ? 'Hai già aggiunto o scartato tutti i consigli: domani ne arrivano di nuovi.'
         : 'Ancora nessun consiglio: arrivano entro un giorno. Più titoli segni come visti, più sono precisi.';
     return el('section', { class: 'gruppo' }, testa, el('p', { class: 'vuoto' }, motivo));
@@ -916,12 +916,12 @@ async function sincronizzaOra() {
 }
 
 const TESTI_SYNC = {
-  nochiave: 'Copia nell\'archivio non attiva: apri prima l\'app Centrale su questo telefono e inserisci la chiave.',
-  chiavescaduta: 'Copia nell\'archivio ferma: la chiave della Centrale è scaduta. Rinnovala nell\'app Centrale.',
-  noaccesso: 'Copia della lista ferma: niente avvisi di puntate nuove né consigli. La chiave della Centrale non apre l\'archivio della Watchlist.',
-  illeggibile: 'Copia nell\'archivio ferma: il file nell\'archivio non è leggibile. I tuoi dati sul telefono sono al sicuro.',
-  bloccato: 'Copia nell\'archivio fermata per sicurezza: avrebbe tolto dei visti. I tuoi dati sul telefono sono al sicuro.',
-  rete: 'Copia nell\'archivio non riuscita (niente rete?): riprovo da sola.'
+  nochiave: 'Avvisi e consigli fermi. Fai solo questo: apri l\'app Centrale su questo telefono e incolla la chiave.',
+  chiavescaduta: 'Avvisi e consigli fermi: la chiave è scaduta. Fai solo questo: apri l\'app Centrale e incolla la chiave nuova.',
+  noaccesso: 'Avvisi e consigli fermi. Fai solo questo: nell\'app Centrale tocca «Cambia chiave» e incollala di nuovo.',
+  illeggibile: 'La tua lista è al sicuro sul telefono, ma la copia è ferma. Fai solo questo: scrivi a Claude «sistema la copia della Watchlist».',
+  bloccato: 'La tua lista è al sicuro sul telefono, ma la copia è ferma. Fai solo questo: scrivi a Claude «sistema la copia della Watchlist».',
+  rete: 'Copia non riuscita (manca la rete?): non devi fare niente, riprovo da sola.'
 };
 
 function aggiornaStatoSync() {
