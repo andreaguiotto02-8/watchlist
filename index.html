@@ -15,76 +15,47 @@
 </head>
 <body>
   <header class="top">
-    <h1><span class="logo">Watchlist</span> <small id="versione" class="mu"></small></h1>
+    <button id="indietro" class="ind" aria-label="Indietro" data-u="indietro" hidden>‹ Indietro</button>
+    <h1 id="titolo">Watchlist</h1>
     <nav id="schede" aria-label="Sezioni"></nav>
   </header>
-  <div class="filtri">
-    <input id="cerca" type="search" placeholder="Cerca titolo…" autocomplete="off">
-    <div id="generi" class="chips" aria-label="Filtra per genere"></div>
+
+  <main id="vista"></main>
+
+  <button id="fab" class="pri fab" data-u="fab-aggiungi" hidden>+ Aggiungi titolo</button>
+  <nav id="barra" class="barra" aria-label="Sezioni"></nav>
+
+  <div id="toast" role="status" hidden><span id="toast-t"></span><button id="toast-annulla" data-u="annulla">Annulla</button></div>
+
+  <div id="tutorial" class="vela" hidden>
+    <div class="fg" role="dialog" aria-modal="true" aria-labelledby="t-tit">
+      <div class="ico" id="t-ico" aria-hidden="true"></div>
+      <h2 id="t-tit"></h2>
+      <p id="t-txt"></p>
+      <div class="punti" id="t-punti" aria-hidden="true"></div>
+      <button class="pri" id="t-avanti" data-u="tutorial-avanti">Avanti</button>
+      <button id="t-salta" class="sec" data-u="tutorial-salta">Salta</button>
+    </div>
   </div>
 
-  <main id="lista"></main>
-  <p id="vuoto" class="vuoto" hidden></p>
-
-  <footer class="piede">
-    <div class="btns">
-      <button id="btn-mie">Le mie piattaforme</button>
-      <button id="btn-novita">Novità</button>
-    </div>
-    <p id="stato-sync" class="stato-sync"></p>
-    <details class="det">
-      <summary>Copia di sicurezza</summary>
-      <div class="btns">
-        <button id="btn-esporta">Salva una copia</button>
-        <label class="btn">Ripristina copia
-          <input id="file-importa" type="file" accept="application/json,.json" hidden>
-        </label>
-      </div>
-    </details>
-    <details class="det">
-      <summary>Da dove vengono i dati</summary>
-      <p id="crediti" class="crediti"></p>
-      <p id="crediti-piattaforme" class="crediti"></p>
-    </details>
-  </footer>
-
-  <button id="btn-aggiungi" class="pri fab">+ Aggiungi</button>
-  <nav id="barra" class="barra" aria-label="Sezioni"></nav>
   <dialog id="scelta">
     <form id="form-scelta">
       <h2>Scegli il titolo giusto</h2>
       <div class="riga-cerca">
         <input name="testo" type="search" maxlength="200" autocomplete="off" aria-label="Titolo da cercare">
-        <button type="submit" class="pri">Cerca</button>
+        <button type="submit" class="pri" data-u="scelta-cerca">Cerca</button>
       </div>
       <div id="candidati" class="candidati"></div>
       <div class="modulo-azioni">
         <span class="spazio"></span>
-        <button type="button" id="btn-chiudi-scelta">Chiudi</button>
+        <button type="button" id="btn-chiudi-scelta" data-u="scelta-chiudi">Chiudi</button>
       </div>
-    </form>
-  </dialog>
-
-  <dialog id="dlg-mie">
-    <form method="dialog">
-      <h2>Le mie piattaforme</h2>
-      <p class="muto">Spunta quelle che hai: i titoli lì si evidenziano.</p>
-      <div id="elenco-mie"></div>
-      <div class="modulo-azioni"><span class="spazio"></span><button class="pri">Fatto</button></div>
-    </form>
-  </dialog>
-
-  <dialog id="dlg-novita">
-    <form method="dialog">
-      <h2 id="titolo-novita">Novità</h2>
-      <div id="elenco-novita"></div>
-      <button class="pri grande block" autofocus>Ok, ho capito</button>
     </form>
   </dialog>
 
   <dialog id="modulo">
     <form id="form-titolo" method="dialog">
-      <h2 id="modulo-titolo">Aggiungi</h2>
+      <h2 id="modulo-titolo">Aggiungi titolo</h2>
       <label>Titolo
         <input name="titolo" required maxlength="200" autocomplete="off">
       </label>
@@ -109,13 +80,14 @@
         </label>
       </details>
       <div class="modulo-azioni">
-        <button type="button" id="btn-elimina" class="ko">Elimina</button>
+        <button type="button" id="btn-elimina" class="ko" data-u="elimina">Elimina</button>
         <span class="spazio"></span>
-        <button type="button" id="btn-annulla">Annulla</button>
-        <button type="submit" class="pri">Salva</button>
+        <button type="button" id="btn-annulla" data-u="modulo-annulla">Annulla</button>
+        <button type="submit" class="pri" data-u="modulo-salva">Salva</button>
       </div>
     </form>
   </dialog>
+  <script src="uso.js"></script>
   <script src="fonti.js"></script>
   <script src="sync.js"></script>
   <script src="app.js"></script>
