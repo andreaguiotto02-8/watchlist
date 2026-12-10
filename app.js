@@ -2,24 +2,33 @@
 
 /* ---------- Dati (salvati solo sul telefono) ---------- */
 
-const VERSIONE_APP = '1.8.0'; // aumentare a ogni pubblicazione (anche in sw.js)
+const VERSIONE_APP = '1.9.0'; // aumentare a ogni pubblicazione (anche in sw.js)
 const CHIAVE = 'watchlist.dati.v1';
 const CHIAVE_LENOVO = 'watchlist.lenovo.v1'; // piattaforme, consigli e avvisi preparati dal Lenovo
+const CHIAVE_TUTORIAL = 'watchlist.tutorial.visto';
 const SENZA_SEZIONE = 'Senza sezione';
-const SCHEDE = [
-  { id: 'guardando', nome: 'Sto guardando', breve: 'Guardo', vuoto: 'Niente in corso.',
-    icona: '<path d="M7 5l12 7-12 7z"/>' },
-  { id: 'davedere', nome: 'Da vedere', breve: 'Da vedere', vuoto: 'Lista vuota.',
-    icona: '<path d="M6 4h12v16l-6-4-6 4z"/>' },
-  { id: 'visti', nome: 'Visti', breve: 'Visti', vuoto: 'Ancora nessun visto.',
-    icona: '<path d="M4 12l5 5L20 6"/>' },
-  { id: 'tutti', nome: 'Tutti', breve: 'Tutti', vuoto: 'Lista vuota.',
-    icona: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>' },
-  { id: 'perte', nome: 'Per te', breve: 'Per te', vuoto: '',
-    icona: '<path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z"/>' }
-];
 
-const stato = { scheda: 'davedere', genere: null, soloMie: false, cerca: '', aperti: new Set(), inModifica: null };
+// Icone a linea (stesso stile in tutte le app).
+const IC = {
+  home: '<path d="M3 11l9-8 9 8v10H3z"/>',
+  davedere: '<path d="M6 4h12v16l-6-4-6 4z"/>',
+  visti: '<path d="M4 12l5 5L20 6"/>',
+  altro: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
+  perte: '<path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z"/>',
+  piu: '<path d="M12 5v14M5 12h14"/>'
+};
+// Barra: Home · Da vedere · Visti · Altro (uguale ovunque).
+const VOCI = [
+  { id: 'home', nome: 'Home' }, { id: 'davedere', nome: 'Da vedere' },
+  { id: 'visti', nome: 'Visti' }, { id: 'altro', nome: 'Altro' }
+];
+// Schermate secondarie: titolo e voce della barra a cui appartengono.
+const SOTTO = {
+  perte: ['Per te', 'home'], novita: ['Novità', 'altro'], piattaforme: ['Le mie piattaforme', 'altro'],
+  copia: ['Salva una copia', 'altro'], fonti: ['Da dove vengono i dati', 'altro'], archivio: ['Copia automatica', 'altro']
+};
+
+const stato = { vista: 'home', genere: null, soloMie: false, tutti: false, cerca: '', aperti: new Set(), inModifica: null };
 let dati = caricaDati();
 let lenovo = caricaLenovo();
 let istantanea = fotografa(dati); // per capire quali titoli sono cambiati (data "mod")
@@ -93,78 +102,119 @@ function conteggioEpisodi(t) {
   return { tot, visti };
 }
 
-function inScheda(t, scheda) {
-  if (scheda === 'perte') return false;
-  if (scheda === 'tutti') return true;
-  if (scheda === 'visti') return !!t.visto;
-  if (scheda === 'guardando') return !t.visto && !!t.guardando;
-  return !t.visto && !t.guardando;
+const guardando = t => !t.visto && !!t.guardando;
+const daVedere = t => !t.visto && !t.guardando;
+
+/* ---------- Conferma con «Annulla» dopo ogni salvataggio ---------- */
+
+let annullaFn = null, timerToast = null;
+
+function toast(testo, annulla) {
+  annullaFn = annulla || null;
+  document.getElementById('toast-t').textContent = testo;
+  document.getElementById('toast-annulla').hidden = !annulla;
+  document.getElementById('toast').hidden = false;
+  clearTimeout(timerToast);
+  timerToast = setTimeout(chiudiToast, 5000);
+}
+function chiudiToast() { document.getElementById('toast').hidden = true; annullaFn = null; }
+
+// Fotografia della lista prima di un'azione: «Annulla» la rimette com'era.
+// Un visto o un episodio messo e poi annullato viene registrato come "tolto",
+// così la copia nell'archivio non lo rimette.
+function conAnnulla(testo, azione) {
+  const prima = JSON.stringify(dati);
+  azione();
+  toast(testo, () => {
+    const vecchi = JSON.parse(prima);
+    const ora = new Map(dati.titoli.map(t => [t.id, t]));
+    for (const v of vecchi.titoli) {
+      const n = ora.get(v.id);
+      if (!n) continue;
+      if (n.visto && !v.visto) segnaTolto(v, 'visto');
+      (n.stagioni || []).forEach((s, i) => s.episodi.forEach((e, j) => {
+        const p = v.stagioni && v.stagioni[i] && v.stagioni[i].episodi[j];
+        if (e && !p) segnaTolto(v, `${i + 1}-${j + 1}`);
+      }));
+    }
+    dati = vecchi;
+    Uso.tasto('annulla-fatto');
+    salvaERidisegna();
+  });
 }
 
 /* ---------- Azioni ---------- */
 
 // Serie "seguita": il Lenovo avvisa quando esce una puntata o stagione nuova
-// (quelle in "Sto guardando" sono sempre seguite).
+// (quelle in "Cosa guardo ora" sono sempre seguite).
 function toggleSegui(t) {
-  t.segui = !t.segui;
-  salvaERidisegna();
+  conAnnulla(t.segui ? 'Avvisi tolti' : 'Ti avviso delle puntate nuove', () => { t.segui = !t.segui; salvaERidisegna(); });
 }
 
 function toggleGuardando(t) {
-  t.guardando = !t.guardando;
-  if (t.guardando && !t.iniziato) t.iniziato = adesso();
-  salvaERidisegna();
+  const inizia = !t.guardando;
+  conAnnulla(inizia ? 'Ora è in «Cosa guardo ora», in Home' : 'Tolto da «Cosa guardo ora»', () => {
+    t.guardando = inizia;
+    if (inizia && !t.iniziato) t.iniziato = adesso();
+    salvaERidisegna();
+  });
 }
 
 function impostaVisto(t, valore) {
   if (!valore && t.visto) {
     if (!confirm(`Togliere "${t.titolo}" dai visti?`)) return ridisegna();
-    t.visto = null;
-    segnaTolto(t, 'visto');
+    conAnnulla('Tolto dai visti', () => { t.visto = null; segnaTolto(t, 'visto'); salvaERidisegna(); });
   } else if (valore) {
-    t.visto = adesso();
-    t.guardando = false;
+    Uso.inizia('segna-visto');
+    conAnnulla('Segnato come visto', () => { t.visto = adesso(); t.guardando = false; salvaERidisegna(); });
+    Uso.ok('segna-visto');
   }
-  salvaERidisegna();
 }
 
 function toggleEpisodio(t, si, ei) {
   const s = t.stagioni[si];
   if (s.episodi[ei]) {
     if (!confirm(`Togliere la spunta all'episodio ${ei + 1} della stagione ${s.numero}?`)) return ridisegna();
-    s.episodi[ei] = null;
-    segnaTolto(t, `${si + 1}-${ei + 1}`);
-  } else {
+    conAnnulla('Spunta tolta', () => { s.episodi[ei] = null; segnaTolto(t, `${si + 1}-${ei + 1}`); salvaERidisegna(); });
+    return;
+  }
+  Uso.inizia('segna-episodio');
+  conAnnulla(`Visto S${s.numero} E${ei + 1}`, () => {
     s.episodi[ei] = adesso();
     iniziaAGuardare(t);
-  }
-  proponiSerieVista(t);
-  salvaERidisegna();
+    proponiSerieVista(t);
+    salvaERidisegna();
+  });
+  Uso.ok('segna-episodio');
 }
 
-// Spuntare un episodio mette la serie in "Sto guardando": si passa a quella scheda,
+// Spuntare un episodio mette la serie in "Cosa guardo ora" (Home): si va lì,
 // così la serie (con gli episodi aperti) non sparisce sotto le dita.
 function iniziaAGuardare(t) {
   if (t.visto || t.guardando) return;
   t.guardando = true;
   if (!t.iniziato) t.iniziato = adesso();
-  if (stato.scheda === 'davedere') stato.scheda = 'guardando';
+  if (stato.vista === 'davedere') vai('home');
 }
 
 function segnaStagione(t, si) {
-  const ora = adesso();
-  t.stagioni[si].episodi = t.stagioni[si].episodi.map(e => e || ora);
-  iniziaAGuardare(t);
-  proponiSerieVista(t);
-  salvaERidisegna();
+  conAnnulla(`Stagione ${t.stagioni[si].numero} segnata`, () => {
+    const ora = adesso();
+    t.stagioni[si].episodi = t.stagioni[si].episodi.map(e => e || ora);
+    iniziaAGuardare(t);
+    proponiSerieVista(t);
+    salvaERidisegna();
+  });
 }
 
 // Togliere le spunte di una stagione intera chiede sempre conferma (linea rossa).
 function togliStagione(t, si) {
   const s = t.stagioni[si];
   if (!confirm(`Togliere la spunta a tutti gli episodi della stagione ${s.numero}?`)) return ridisegna();
-  s.episodi = s.episodi.map((v, ei) => { if (v) segnaTolto(t, `${si + 1}-${ei + 1}`); return null; });
-  salvaERidisegna();
+  conAnnulla('Spunte della stagione tolte', () => {
+    s.episodi = s.episodi.map((v, ei) => { if (v) segnaTolto(t, `${si + 1}-${ei + 1}`); return null; });
+    salvaERidisegna();
+  });
 }
 
 function proponiSerieVista(t) {
@@ -185,10 +235,10 @@ function haStorico(t) {
 const dlg = document.getElementById('modulo');
 const form = document.getElementById('form-titolo');
 
-function apriModulo(t) {
+function apriModulo(t, testo) {
   stato.inModifica = t ? t.id : null;
   form.reset();
-  document.getElementById('modulo-titolo').textContent = t ? 'Modifica' : 'Aggiungi';
+  document.getElementById('modulo-titolo').textContent = t ? 'Modifica' : 'Aggiungi titolo';
   document.getElementById('btn-elimina').hidden = !t;
   if (t) {
     form.titolo.value = t.titolo;
@@ -197,6 +247,9 @@ function apriModulo(t) {
     form.generi.value = (t.generi || []).join(', ');
     form.episodi.value = (t.stagioni || []).map(s => s.episodi.length).join(', ');
     form.note.value = t.note || '';
+  } else {
+    if (testo) form.titolo.value = testo;
+    Uso.inizia('aggiungi-titolo');
   }
   // Nuovo titolo: bastano nome e tipo. In modifica i dettagli sono già aperti.
   document.getElementById('altri-dettagli').open = !!t;
@@ -204,6 +257,7 @@ function apriModulo(t) {
   document.getElementById('elenco-sezioni').replaceChildren(...sezioni.map(s => el('option', { value: s })));
   aggiornaCampoEpisodi();
   dlg.showModal();
+  form.titolo.focus();
 }
 
 function aggiornaCampoEpisodi() {
@@ -245,64 +299,70 @@ form.addEventListener('submit', e => {
     conteggi = leggiConteggi(form.episodi.value);
     const persi = episodiPersi(conteggi, t.stagioni);
     if (persi > 0 && !confirm(`Così perderesti ${persi} episodi già spuntati. Continuare?`)) return;
-    if (persi > 0) {
+  }
+
+  conAnnulla(esistente ? 'Modifiche salvate' : `Aggiunto «${titolo}» in Da vedere`, () => {
+    if (conteggi && t.stagioni) {
       (t.stagioni || []).forEach((s, i) => s.episodi.forEach((v, j) => {
         if (v && j >= (conteggi[i] || 0)) segnaTolto(t, `${i + 1}-${j + 1}`);
       }));
     }
-  }
+    const titoloCambiato = esistente && esistente.titolo !== titolo;
+    const generiPrima = (t.generi || []).join('|');
+    const episodiPrima = (t.stagioni || []).map(s => s.episodi.length).join('|');
 
-  const titoloCambiato = esistente && esistente.titolo !== titolo;
-  const generiPrima = (t.generi || []).join('|');
-  const episodiPrima = (t.stagioni || []).map(s => s.episodi.length).join('|');
+    t.titolo = titolo;
+    t.tipo = form.tipo.value;
+    t.sezione = form.sezione.value.trim();
+    t.generi = leggiGeneri(form.generi.value);
+    t.note = form.note.value.trim();
+    if (conteggi) t.stagioni = costruisciStagioni(conteggi, t.stagioni);
+    // Se diventa "film" le stagioni restano salvate: nessuno storico perso.
 
-  t.titolo = titolo;
-  t.tipo = form.tipo.value;
-  t.sezione = form.sezione.value.trim();
-  t.generi = leggiGeneri(form.generi.value);
-  t.note = form.note.value.trim();
-  if (conteggi) t.stagioni = costruisciStagioni(conteggi, t.stagioni);
-  // Se diventa "film" le stagioni restano salvate: nessuno storico perso.
+    // Se Otto cambia a mano generi o episodi, da lì in poi sono suoi: la fonte non li tocca più.
+    if (t.fonte) {
+      const togli = [];
+      if (t.generi.join('|') !== generiPrima) togli.push('generi');
+      if (conteggi && t.stagioni.map(s => s.episodi.length).join('|') !== episodiPrima) togli.push('stagioni');
+      t.fonte.campi = t.fonte.campi.filter(k => !togli.includes(k));
+    }
+    if (titoloCambiato && !t.fonte) t.fonteCercata = null;
 
-  // Se Otto cambia a mano generi o episodi, da lì in poi sono suoi: la fonte non li tocca più.
-  if (t.fonte) {
-    const togli = [];
-    if (t.generi.join('|') !== generiPrima) togli.push('generi');
-    if (conteggi && t.stagioni.map(s => s.episodi.length).join('|') !== episodiPrima) togli.push('stagioni');
-    t.fonte.campi = t.fonte.campi.filter(k => !togli.includes(k));
-  }
-  if (titoloCambiato && !t.fonte) t.fonteCercata = null;
-
-  if (!esistente) {
-    dati.titoli.push(t);
-    mostraNuovo();
-  }
-  dlg.close();
-  salvaERidisegna();
+    if (!esistente) {
+      dati.titoli.push(t);
+      mostraNuovo();
+    }
+    dlg.close();
+    salvaERidisegna();
+  });
+  if (!esistente) Uso.ok('aggiungi-titolo');
   if (!t.fonte) arricchisci(t);
 });
 
-// Appena aggiunto un titolo deve vedersi: si passa a "Da vedere" e si tolgono ricerca e filtri.
+// Appena aggiunto un titolo deve vedersi: si apre "Da vedere" senza ricerca né filtri.
 function mostraNuovo() {
-  if (stato.scheda !== 'tutti') stato.scheda = 'davedere';
   stato.cerca = '';
   stato.genere = null;
   stato.soloMie = false;
-  document.getElementById('cerca').value = '';
+  vai('davedere');
 }
 
 form.addEventListener('change', aggiornaCampoEpisodi);
-document.getElementById('btn-annulla').addEventListener('click', () => dlg.close());
+document.getElementById('btn-annulla').addEventListener('click', () => {
+  if (!stato.inModifica) Uso.abbandono('aggiungi-titolo');
+  dlg.close();
+});
 document.getElementById('btn-elimina').addEventListener('click', () => {
   const t = dati.titoli.find(x => x.id === stato.inModifica);
   if (!t) return;
   const avviso = haStorico(t) ? '\nAttenzione: perderai anche i visti/episodi spuntati.' : '';
   if (!confirm(`Eliminare "${t.titolo}"?${avviso}`)) return;
-  dati.titoli = dati.titoli.filter(x => x !== t);
-  dlg.close();
-  salvaERidisegna();
+  conAnnulla(`Eliminato «${t.titolo}»`, () => {
+    dati.titoli = dati.titoli.filter(x => x !== t);
+    dlg.close();
+    salvaERidisegna();
+  });
 });
-document.getElementById('btn-aggiungi').addEventListener('click', () => apriModulo(null));
 
 /* ---------- Dettagli automatici da fonti esterne (fonti.js) ---------- */
 
@@ -369,6 +429,7 @@ async function arricchisci(t) {
     t.fonteCercata = adesso();
     salvaERidisegna();
   } catch (e) {
+    Uso.errore('fonte');
     console.warn('Dettagli non recuperati (riproverò)', e);
   } finally {
     inLavorazione.delete(id);
@@ -455,7 +516,7 @@ async function cercaCandidati() {
   }
   box.replaceChildren(...lista.map(c => {
     const attuale = t.fonte && t.fonte.fonte === c.fonte && t.fonte.id === c.id;
-    return el('button', { type: 'button', class: 'candidato' + (attuale ? ' attuale' : ''), onclick: () => scegli(c) },
+    return el('button', { type: 'button', class: 'candidato' + (attuale ? ' attuale' : ''), 'data-u': 'scelta-risultato', onclick: () => scegli(c) },
       c.copertina ? el('img', { src: c.copertina, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer' })
         : el('span', { class: 'mini-segnaposto' }),
       el('span', { class: 'candidato-testo' },
@@ -472,12 +533,15 @@ async function scegli(c) {
   try {
     const d = await Fonti.dettagli(c);
     if (!dati.titoli.includes(t)) return dlgScelta.close();
-    t.tipo = d.tipo; // le stagioni già salvate (e le spunte) restano comunque
-    applicaDettagli(t, d);
-    t.fonteCercata = adesso();
-    dlgScelta.close();
-    salvaERidisegna();
+    conAnnulla('Dettagli cambiati', () => {
+      t.tipo = d.tipo; // le stagioni già salvate (e le spunte) restano comunque
+      applicaDettagli(t, d);
+      t.fonteCercata = adesso();
+      dlgScelta.close();
+      salvaERidisegna();
+    });
   } catch (e) {
+    Uso.errore('fonte');
     box.replaceChildren(el('p', { class: 'muto' }, 'La fonte non risponde. Riprova più tardi.'));
   }
 }
@@ -487,14 +551,15 @@ document.getElementById('btn-chiudi-scelta').addEventListener('click', () => { r
 
 /* ---------- Copia di sicurezza ---------- */
 
-document.getElementById('btn-esporta').addEventListener('click', () => {
+function salvaCopia() {
   const blob = new Blob([JSON.stringify(dati, null, 2)], { type: 'application/json' });
   const a = el('a', { href: URL.createObjectURL(blob), download: `watchlist-${adesso().slice(0, 10)}.json` });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-});
+  toast('Copia salvata nei download del telefono');
+}
 
-document.getElementById('file-importa').addEventListener('change', async e => {
+async function ripristinaCopia(e) {
   const file = e.target.files[0];
   e.target.value = '';
   if (!file) return;
@@ -503,17 +568,17 @@ document.getElementById('file-importa').addEventListener('change', async e => {
     if (!d || !Array.isArray(d.titoli)) throw new Error('formato');
     const ids = new Set(dati.titoli.map(t => t.id));
     const nuovi = d.titoli.filter(t => t && t.id && t.titolo && !ids.has(t.id));
-    if (!nuovi.length) return alert('Nessun titolo nuovo nella copia.');
+    if (!nuovi.length) return toast('Nessun titolo nuovo nella copia');
     // Aggiunge soltanto: i titoli già presenti (e il loro storico) non vengono toccati.
     if (!confirm(`Aggiungere ${nuovi.length} titoli dalla copia? Quelli già presenti restano come sono.`)) return;
-    dati.titoli.push(...nuovi);
-    salvaERidisegna();
+    conAnnulla(`Aggiunti ${nuovi.length} titoli dalla copia`, () => { dati.titoli.push(...nuovi); salvaERidisegna(); });
   } catch (err) {
-    alert('File non valido.');
+    Uso.errore('copia');
+    toast('Questo file non è una copia della Watchlist');
   }
-});
+}
 
-/* ---------- Disegno ---------- */
+/* ---------- Disegno: strumenti ---------- */
 
 function el(tag, props = {}, ...figli) {
   const n = document.createElement(tag);
@@ -530,55 +595,153 @@ function el(tag, props = {}, ...figli) {
   }
   return n;
 }
+const icona = (path, cls) => { const s = el('span', { class: cls || 'ico', 'aria-hidden': 'true' }); s.innerHTML = `<svg viewBox="0 0 24 24">${path}</svg>`; return s; }; // icone fisse dell'app
+
+// Stato vuoto: frase che dice perché + cosa fare + tasto che lo fa.
+function statoVuoto(simbolo, frase, cosaFare, tasto) {
+  return el('div', { class: 'vuoto' },
+    el('div', { class: 'ico-grande', 'aria-hidden': 'true' }, simbolo),
+    el('p', { class: 'vuoto-frase' }, frase),
+    el('p', { class: 'muto' }, cosaFare),
+    tasto);
+}
+
+/* ---------- Navigazione ---------- */
+
+let pilaStoria = 0; // quante schermate secondarie sono nella cronologia del telefono (tasto indietro)
+
+function madre(v) { return SOTTO[v] ? SOTTO[v][1] : v; }
+
+function vai(v, opz = {}) {
+  const daSotto = !!SOTTO[stato.vista];
+  stato.vista = v;
+  if (!SOTTO[v]) stato.cerca = v === 'home' ? stato.cerca : '';
+  if (SOTTO[v] && !daSotto && !opz.senzaStoria) { history.pushState({ v }, ''); pilaStoria++; }
+  Uso.schermata(v);
+  ridisegna();
+  window.scrollTo(0, 0);
+}
+
+function indietro() {
+  if (pilaStoria > 0) history.back();
+  else vai(madre(stato.vista));
+}
+window.addEventListener('popstate', () => {
+  if (pilaStoria > 0) pilaStoria--;
+  if (SOTTO[stato.vista]) vai(madre(stato.vista));
+});
+document.getElementById('indietro').addEventListener('click', indietro);
+
+/* ---------- Disegno: struttura comune ---------- */
+
+function haNovita() { return localStorage.getItem(CHIAVE_NOVITA) !== VERSIONE_APP && novita.some(n => n.ver === VERSIONE_APP); }
+function copiaFerma() { return ['nochiave', 'chiavescaduta', 'noaccesso', 'illeggibile', 'bloccato'].includes(codiceSync()); }
 
 function ridisegna() {
-  // Stesso elenco di voci: in alto sul PC, in basso (con icone) sul telefono.
-  const quanti = s => s.id === 'perte' ? consigliVisibili().length : dati.titoli.filter(t => inScheda(t, s.id)).length;
-  const vai = s => () => { stato.scheda = s.id; ridisegna(); window.scrollTo(0, 0); };
-  const attuale = s => stato.scheda === s.id ? 'page' : null;
-  document.getElementById('schede').replaceChildren(...SCHEDE.map(s => el('button', {
-    class: 'scheda' + (stato.scheda === s.id ? ' act' : ''), 'aria-current': attuale(s), onclick: vai(s)
-  }, s.nome, el('span', { class: 'conta num' }, quanti(s)))));
-  document.getElementById('barra').replaceChildren(...SCHEDE.map(s => {
-    const b = el('button', { class: 'tab', 'aria-current': attuale(s), onclick: vai(s) });
-    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${s.icona}</svg>`; // testo fisso dell'app
-    b.append(el('span', {}, s.breve), el('small', { class: 'conta num' }, quanti(s)));
+  const v = stato.vista;
+  const sotto = SOTTO[v];
+  const attiva = madre(v);
+  document.getElementById('titolo').textContent = sotto ? sotto[0]
+    : v === 'home' ? 'Watchlist' : VOCI.find(x => x.id === v).nome;
+  document.getElementById('indietro').hidden = !sotto;
+  const pallino = haNovita() || copiaFerma();
+
+  // Stesso elenco di voci: barra in alto (parole) sul PC, barra in basso (icone) sul telefono.
+  document.getElementById('schede').replaceChildren(...VOCI.map(s => el('button', {
+    class: 'scheda' + (attiva === s.id ? ' act' : ''), 'aria-current': attiva === s.id ? 'page' : null,
+    'data-u': 'tab-' + s.id, onclick: () => vai(s.id)
+  }, s.nome, s.id === 'altro' && pallino ? el('i', { class: 'punto', 'aria-label': 'c\'è una novità' }) : null)));
+  document.getElementById('barra').replaceChildren(...VOCI.map(s => {
+    const b = el('button', { class: 'tab', 'aria-current': attiva === s.id ? 'page' : null, 'data-u': 'tab-' + s.id, onclick: () => vai(s.id) });
+    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${IC[s.id]}</svg>`; // testo fisso dell'app
+    b.append(el('span', {}, s.nome));
+    if (s.id === 'altro' && pallino) b.append(el('i', { class: 'punto', 'aria-label': 'c\'è una novità' }));
     return b;
   }));
 
-  aggiornaStatoSync();
-  const perTe = stato.scheda === 'perte';
-  document.querySelector('.filtri').hidden = perTe;
-  if (perTe) {
-    document.getElementById('vuoto').hidden = true;
-    return document.getElementById('lista').replaceChildren(schedaPerTe());
-  }
+  const disegni = { home: vistaHome, davedere: vistaDaVedere, visti: vistaVisti, altro: vistaAltro, perte: vistaPerTe,
+    novita: vistaNovita, piattaforme: vistaPiattaforme, copia: vistaCopia, fonti: vistaFonti, archivio: vistaArchivio };
+  const main = document.getElementById('vista');
+  // Il campo di ricerca della Home non si ridisegna mentre si scrive (resta il cursore).
+  const cerca = document.getElementById('cerca-home');
+  const tieniCerca = v === 'home' && cerca && document.activeElement === cerca;
+  if (tieniCerca) { document.getElementById('home-corpo').replaceChildren(...homeCorpo().flat(3).filter(Boolean)); aggiornaBottoneAggiungi(); }
+  else main.replaceChildren(...[].concat(disegni[v]()).flat(3).filter(Boolean));
+  document.getElementById('fab').hidden = !(v === 'davedere' && dati.titoli.some(daVedere));
+}
 
-  // Chip dei generi
-  const tuttiGeneri = [...new Set(dati.titoli.flatMap(t => t.generi || []))].sort((a, b) => a.localeCompare(b, 'it'));
-  if (stato.genere && !tuttiGeneri.includes(stato.genere)) stato.genere = null;
+/* ---------- Home ---------- */
+
+function vistaHome() {
+  const input = el('input', { id: 'cerca-home', type: 'search', placeholder: 'Cerca nella tua lista', autocomplete: 'off',
+    'aria-label': 'Cerca un titolo nella tua lista', value: stato.cerca,
+    oninput: e => { stato.cerca = e.target.value.trim(); ridisegna(); } });
+  const pri = el('button', { id: 'btn-aggiungi', class: 'pri', 'data-u': 'home-aggiungi',
+    onclick: () => apriModulo(null, stato.cerca) }, '+ Aggiungi titolo');
+  aggiornaBottoneAggiungiDopo(pri);
+  return [input, pri, el('div', { id: 'home-corpo' }, homeCorpo())];
+}
+// Con un testo scritto il bottone dice cosa aggiunge.
+function aggiornaBottoneAggiungiDopo(pri) { pri.textContent = stato.cerca ? `+ Aggiungi «${stato.cerca}»` : '+ Aggiungi titolo'; return []; }
+function aggiornaBottoneAggiungi() { const b = document.getElementById('btn-aggiungi'); if (b) aggiornaBottoneAggiungiDopo(b); }
+
+function ultimaAttivita(t) {
+  let m = t.iniziato || t.mod || '';
+  for (const s of t.stagioni || []) for (const e of s.episodi) if (e && e > m) m = e;
+  return m;
+}
+
+function homeCorpo() {
+  const q = stato.cerca.toLowerCase();
+  if (q) {
+    // Cercando si guarda in tutte le liste e si dice dove sta il titolo.
+    const trovati = dati.titoli.filter(t => t.titolo.toLowerCase().includes(q))
+      .sort((a, b) => a.titolo.localeCompare(b.titolo, 'it'));
+    if (!trovati.length) {
+      return [statoVuoto('🔎', `«${stato.cerca}» non è nella tua lista.`, 'Aggiungilo con il tasto arancione qui sopra.',
+        el('button', { class: 'sec', 'data-u': 'cerca-svuota', onclick: () => { stato.cerca = ''; ridisegna(); } }, 'Cancella la ricerca'))];
+    }
+    return [el('p', { class: 'cg' }, trovati.length === 1 ? '1 titolo trovato' : `${trovati.length} titoli trovati`),
+      ...trovati.map(t => cartella(t, { dove: true }))];
+  }
+  const inCorso = dati.titoli.filter(guardando).sort((a, b) => ultimaAttivita(b).localeCompare(ultimaAttivita(a)));
+  const parti = [el('h2', { class: 'cg' }, 'Cosa guardo ora')];
+  if (inCorso.length) parti.push(...inCorso.map((t, i) => cartella(t, { primo: i === 0 })));
+  else {
+    const nDaVedere = dati.titoli.filter(daVedere).length;
+    parti.push(statoVuoto('🎬', 'Non stai guardando niente.',
+      nDaVedere ? 'Scegli un titolo da vedere e tocca «▶ Inizia a guardare».' : 'Aggiungi un titolo e poi tocca «▶ Inizia a guardare».',
+      el('button', { class: 'sec', 'data-u': 'home-scegli', onclick: () => vai('davedere') }, 'Scegli cosa guardare')));
+  }
+  const n = f => dati.titoli.filter(f).length;
+  const nConsigli = consigliVisibili().length;
+  const tessera = (id, nome, conta, vuota) => el('button', { class: 'tessera', 'data-u': 'tessera-' + id, onclick: () => vai(id) },
+    icona(IC[id]), el('span', { class: 'tessera-nome' }, nome),
+    el('span', { class: 'tessera-conta' + (conta ? ' num' : ' muto') }, conta ? String(conta) : vuota));
+  parti.push(el('div', { class: 'tessere' },
+    tessera('davedere', 'Da vedere', n(daVedere), 'ancora vuota'),
+    tessera('visti', 'Visti', n(t => !!t.visto), 'ancora nessuno'),
+    tessera('perte', 'Per te', nConsigli, 'consigli in arrivo')));
+  return parti;
+}
+
+/* ---------- Da vedere e Visti ---------- */
+
+function filtri(elenco) {
+  // Chip dei generi (solo quelli presenti nella lista mostrata) e "Sulle mie piattaforme".
+  const generi = [...new Set(elenco.flatMap(t => t.generi || []))].sort((a, b) => a.localeCompare(b, 'it'));
+  if (stato.genere && !generi.includes(stato.genere)) stato.genere = null;
   const mie = miePiattaforme();
   if (!mie.length) stato.soloMie = false;
-  document.getElementById('generi').replaceChildren(...[
-    mie.length ? el('button', {
-      class: 'chip chip-mie' + (stato.soloMie ? ' on' : ''),
-      'aria-pressed': String(stato.soloMie),
-      onclick: () => { stato.soloMie = !stato.soloMie; ridisegna(); }
-    }, '✓ Sulle mie piattaforme') : null,
-    ...(tuttiGeneri.length ? [null, ...tuttiGeneri] : []).map(g =>
-      el('button', {
-        class: 'chip' + (stato.genere === g ? ' on' : ''),
-        onclick: () => { stato.genere = g; ridisegna(); }
-      }, g || 'Tutti i generi'))].filter(Boolean));
+  const chip = (testo, on, u, click) => el('button', { class: 'chip' + (on ? ' on' : ''), 'aria-pressed': String(on), 'data-u': u, onclick: click }, testo);
+  const chips = [
+    mie.length ? chip('✓ Sulle mie piattaforme', stato.soloMie, 'filtro-mie', () => { stato.soloMie = !stato.soloMie; ridisegna(); }) : null,
+    ...(generi.length > 1 ? generi.map(g => chip(g, stato.genere === g, 'filtro-genere', () => { stato.genere = stato.genere === g ? null : g; ridisegna(); })) : [])
+  ].filter(Boolean);
+  return chips.length ? el('div', { class: 'chips', 'aria-label': 'Filtri' }, chips) : null;
+}
 
-  // Elenco filtrato e raggruppato per sezione
-  const q = stato.cerca.toLowerCase();
-  // Cercando si guarda in tutte le liste, non solo nella scheda aperta.
-  const elenco = dati.titoli.filter(t => (q || inScheda(t, stato.scheda))
-    && (!stato.genere || (t.generi || []).includes(stato.genere))
-    && (!stato.soloMie || suMie(t).length)
-    && (!q || t.titolo.toLowerCase().includes(q)));
-
+function elencoRaggruppato(elenco, opz) {
   const gruppi = new Map();
   for (const t of elenco) {
     const s = t.sezione || SENZA_SEZIONE;
@@ -587,23 +750,48 @@ function ridisegna() {
   }
   const nomi = [...gruppi.keys()].sort((a, b) =>
     a === SENZA_SEZIONE ? 1 : b === SENZA_SEZIONE ? -1 : a.localeCompare(b, 'it'));
-
-  document.getElementById('lista').replaceChildren(...nomi.map(nome =>
-    el('section', { class: 'gruppo' },
-      nomi.length > 1 || nome !== SENZA_SEZIONE ? el('h2', {}, nome) : null,
-      gruppi.get(nome).sort((a, b) => a.titolo.localeCompare(b.titolo, 'it')).map(cartella))));
-
-  const msgVuoto = document.getElementById('vuoto');
-  msgVuoto.hidden = elenco.length > 0;
-  msgVuoto.textContent = (q || stato.genere) ? 'Nessun titolo con questi filtri.'
-    : SCHEDE.find(s => s.id === stato.scheda).vuoto;
-  // Cercato un titolo che non c'è: si aggiunge da qui, col nome già scritto.
-  if (!elenco.length && q && !dati.titoli.some(t => t.titolo.toLowerCase() === q)) {
-    msgVuoto.append(el('button', { class: 'block', onclick: () => {
-      apriModulo(null); form.titolo.value = stato.cerca;
-    } }, `+ Aggiungi «${stato.cerca}»`));
-  }
+  return nomi.map(nome => el('section', { class: 'gruppo' },
+    nomi.length > 1 || nome !== SENZA_SEZIONE ? el('h2', { class: 'cg' }, nome) : null,
+    gruppi.get(nome).sort((a, b) => a.titolo.localeCompare(b.titolo, 'it')).map(t => cartella(t, opz))));
 }
+
+function filtra(elenco) {
+  return elenco.filter(t => (!stato.genere || (t.generi || []).includes(stato.genere)) && (!stato.soloMie || suMie(t).length));
+}
+
+function vistaDaVedere() {
+  const base = dati.titoli.filter(t => stato.tutti || daVedere(t));
+  if (!dati.titoli.some(daVedere) && !stato.tutti) {
+    return [statoVuoto('📋', dati.titoli.length ? 'Hai già iniziato o visto tutto.' : 'La lista è vuota.',
+      'Aggiungi un film o una serie che vuoi vedere.',
+      el('button', { class: 'pri', 'data-u': 'vuoto-aggiungi', onclick: () => apriModulo(null) }, '+ Aggiungi titolo')),
+      dati.titoli.length ? el('button', { class: 'sec block', 'data-u': 'filtro-tutti', onclick: () => { stato.tutti = true; ridisegna(); } }, 'Mostra tutti i titoli') : null];
+  }
+  const elenco = filtra(base);
+  const scelta = el('div', { class: 'segmenti', role: 'group', 'aria-label': 'Quali titoli' },
+    el('button', { class: 'chip' + (!stato.tutti ? ' on' : ''), 'aria-pressed': String(!stato.tutti), 'data-u': 'filtro-davedere', onclick: () => { stato.tutti = false; ridisegna(); } }, 'Da vedere'),
+    el('button', { class: 'chip' + (stato.tutti ? ' on' : ''), 'aria-pressed': String(stato.tutti), 'data-u': 'filtro-tutti', onclick: () => { stato.tutti = true; ridisegna(); } }, 'Tutti i titoli'));
+  return [scelta, filtri(base),
+    elenco.length ? elencoRaggruppato(elenco, { dove: stato.tutti })
+      : statoVuoto('🔎', 'Nessun titolo con questi filtri.', 'Togli i filtri per vedere tutta la lista.',
+        el('button', { class: 'sec', 'data-u': 'filtri-togli', onclick: () => { stato.genere = null; stato.soloMie = false; ridisegna(); } }, 'Togli i filtri')),
+    el('div', { class: 'spazio-fab' })];
+}
+
+function vistaVisti() {
+  const base = dati.titoli.filter(t => !!t.visto);
+  if (!base.length) {
+    return [statoVuoto('✓', 'Non hai ancora segnato niente come visto.',
+      'Quando finisci un titolo, tocca il cerchio accanto al nome.',
+      el('button', { class: 'sec', 'data-u': 'vuoto-davedere', onclick: () => vai('davedere') }, 'Apri Da vedere'))];
+  }
+  const elenco = filtra(base);
+  return [filtri(base), elenco.length ? elencoRaggruppato(elenco, {})
+    : statoVuoto('🔎', 'Nessun titolo con questi filtri.', 'Togli i filtri per vedere tutti i visti.',
+      el('button', { class: 'sec', 'data-u': 'filtri-togli', onclick: () => { stato.genere = null; stato.soloMie = false; ridisegna(); } }, 'Togli i filtri'))];
+}
+
+/* ---------- Scheda di un titolo ---------- */
 
 // Il primo episodio non spuntato dopo l'ultimo visto (se non c'è, il primo rimasto indietro).
 function prossimoEpisodio(t) {
@@ -618,60 +806,62 @@ function alterna(chiave) {
 }
 
 // Sulla riga le azioni di tutti i giorni (1 tocco); il resto sta sotto "⋯".
-function cartella(t) {
+function cartella(t, opz = {}) {
   const { tot, visti } = conteggioEpisodi(t);
   const aperto = stato.aperti.has(t.id);
   const altro = stato.aperti.has('m:' + t.id);
   const serie = t.tipo === 'serie';
-  const prossimo = serie && t.guardando && !t.visto ? prossimoEpisodio(t) : null;
-  return el('article', { class: 'card titolo' + (t.visto ? ' visto' : '') + (t.guardando ? ' in-corso' : '') + (suMie(t).length ? ' su-mie' : '') },
+  const prossimo = serie && guardando(t) ? prossimoEpisodio(t) : null;
+  return el('article', { class: 'card titolo' + (t.visto ? ' visto' : '') + (guardando(t) ? ' in-corso' : '') + (suMie(t).length ? ' su-mie' : '') + (opz.primo ? ' primo' : '') },
     copertina(t),
     el('div', { class: 'corpo' },
       el('div', { class: 'testa' },
         el('h3', {}, t.titolo, t.anno ? el('small', {}, ` (${t.anno})`) : null),
-        el('button', { class: 'btn-altro', 'aria-label': 'Altro', 'aria-expanded': String(altro), onclick: () => alterna('m:' + t.id) }, '⋯'),
+        el('button', { class: 'btn-altro', 'aria-label': 'Altre azioni', 'aria-expanded': String(altro), 'data-u': 'titolo-altro', onclick: () => alterna('m:' + t.id) }, '⋯'),
         el('button', {
           class: 'chk' + (t.visto ? ' on' : ''), 'aria-pressed': String(!!t.visto),
-          'aria-label': t.visto ? 'Visto: togli' : 'Segna come visto', title: 'Visto',
+          'aria-label': t.visto ? 'Visto: togli' : 'Segna come visto', title: 'Visto', 'data-u': 'titolo-visto',
           onclick: () => impostaVisto(t, !t.visto)
         }, t.visto ? '✓' : '')),
       el('div', { class: 'meta' },
-        stato.cerca ? el('span', { class: 'pill dove-sta' }, t.visto ? 'Visto' : t.guardando ? 'Sto guardando' : 'Da vedere') : null,
+        opz.dove ? el('span', { class: 'pill dove-sta' }, t.visto ? 'Visto' : t.guardando ? 'Lo sto guardando' : 'Da vedere') : null,
         el('span', { class: 'pill' }, serie ? 'Serie' : 'Film'),
-        (t.generi || []).map(g => el('span', { class: 'pill genere' }, g))),
+        (t.generi || []).slice(0, 3).map(g => el('span', { class: 'pill genere' }, g))),
       serie ? rigaStagioni(t, tot, visti) : null,
       piattaforme(t),
-      piattaformeItalia(t),
+      piattaformeItalia(t, false),
       rigaSuMie(t),
       serie && tot ? el('div', { class: 'prog', title: `${visti}/${tot} episodi` },
         el('i', { style: `width:${Math.round(visti / tot * 100)}%` })) : null,
       el('div', { class: 'azioni' },
-        prossimo ? el('button', { class: 'ok prossimo', onclick: () => toggleEpisodio(t, prossimo.si, prossimo.ei) },
-          `✓ S${prossimo.stagione} E${prossimo.ei + 1}`) : null,
-        t.visto || t.guardando ? null : el('button', { class: 'btn-guardando', onclick: () => toggleGuardando(t) }, '▶ Sto guardando'),
-        el('a', { class: 'btn btn-dove', href: urlGiustWatch(t), target: '_blank', rel: 'noopener noreferrer',
-          title: 'Apre JustWatch Italia con il titolo già cercato' }, 'Dove guardarlo'),
-        serie && tot ? el('button', { class: 'btn-episodi', 'aria-expanded': String(aperto), onclick: () => alterna(t.id) },
-          `Episodi ${visti}/${tot} ${aperto ? '▲' : '▼'}`) : null,
+        prossimo ? el('button', { class: 'ok prossimo', 'data-u': 'titolo-prossimo', 'aria-label': `Segna visto stagione ${prossimo.stagione} episodio ${prossimo.ei + 1}`,
+          onclick: () => toggleEpisodio(t, prossimo.si, prossimo.ei) }, `✓ S${prossimo.stagione} E${prossimo.ei + 1}`) : null,
+        t.visto || t.guardando ? null : el('button', { class: 'btn-guardando', 'data-u': 'titolo-inizia', onclick: () => toggleGuardando(t) }, '▶ Inizia a guardare'),
+        el('a', { class: 'btn btn-dove', href: urlGiustWatch(t), target: '_blank', rel: 'noopener noreferrer', 'data-u': 'titolo-dove',
+          title: 'Apre JustWatch Italia con il titolo già cercato' }, 'Cerca dove vederlo'),
+        serie && tot ? el('button', { class: 'btn-episodi', 'aria-expanded': String(aperto), 'data-u': 'titolo-episodi', onclick: () => alterna(t.id) },
+          `${aperto ? 'Chiudi' : 'Apri'} episodi ${visti}/${tot}`) : null,
         serie && !tot && fontiAttive() && !inLavorazione.has(t.id)
-          ? el('button', { onclick: () => { t.fonteCercata = null; arricchisci(t); ridisegna(); } }, 'Cerca episodi') : null),
+          ? el('button', { 'data-u': 'titolo-cerca-episodi', onclick: () => { t.fonteCercata = null; arricchisci(t); ridisegna(); } }, 'Cerca episodi') : null),
       el('div', { class: 'altro', hidden: !altro },
         t.descrizione ? el('p', { class: 'descrizione' }, t.descrizione) : null,
+        altro ? piattaformeItalia(t, true) : null,
         el('div', { class: 'azioni' },
-          el('button', { onclick: () => apriModulo(t) }, '✎ Modifica'),
-          !t.visto && t.guardando ? el('button', { onclick: () => toggleGuardando(t) }, 'Non la guardo più') : null,
+          el('button', { 'data-u': 'titolo-modifica', onclick: () => apriModulo(t) }, '✎ Modifica'),
+          guardando(t) ? el('button', { 'data-u': 'titolo-smetti', onclick: () => toggleGuardando(t) }, 'Non la guardo più') : null,
           serie ? bottoneAvvisi(t) : null,
-          el('a', { class: 'btn piccolo', href: urlGoogle(t), target: '_blank', rel: 'noopener noreferrer' }, 'Google')),
+          el('a', { class: 'btn', href: urlGoogle(t), target: '_blank', rel: 'noopener noreferrer', 'data-u': 'titolo-google' }, 'Cerca su Google')),
         rigaFonte(t)),
       t.note ? el('p', { class: 'note' }, t.note) : null,
       aperto ? episodi(t) : null));
 }
+
 // "10 stagioni · 236 episodi · visti 12" (o cosa sta succedendo se i dati non ci sono ancora).
 function rigaStagioni(t, tot, visti) {
   const n = (t.stagioni || []).filter(s => s.episodi.length).length;
   if (!tot) {
     const testo = inLavorazione.has(t.id) ? 'Cerco stagioni ed episodi…'
-      : 'Stagioni ed episodi non ancora trovati: riprovo da solo (o ⋯ → Modifica).';
+      : 'Episodi non ancora trovati: riprovo da solo.';
     return el('p', { class: 'stagioni-info muto' }, testo);
   }
   return el('p', { class: 'stagioni-info' },
@@ -692,39 +882,35 @@ function rigaFonte(t) {
   if (!fontiAttive()) return null;
   if (t.fonte) {
     const nome = t.link && /^https?:\/\//.test(t.link) && t.fonte.campi.includes('link')
-      ? el('a', { href: t.link, target: '_blank', rel: 'noopener noreferrer' }, t.fonte.nome)
-      : el('span', {}, t.fonte.nome);
-    return el('p', { class: 'fonte' }, 'Dati: ', nome, ' · ',
-      el('button', { class: 'btn-link piccolo', onclick: () => apriScelta(t) }, 'Non è questo? Cambia'));
+      ? el('a', { class: 'btn', href: t.link, target: '_blank', rel: 'noopener noreferrer' }, 'Dati: ' + t.fonte.nome)
+      : el('span', {}, 'Dati: ' + t.fonte.nome);
+    return el('div', { class: 'fonte' }, nome,
+      el('button', { 'data-u': 'titolo-cambia', onclick: () => apriScelta(t) }, 'Non è questo? Cambia'));
   }
   if (t.fonteCercata) {
-    return el('p', { class: 'fonte' }, 'Nessun dettaglio trovato · ',
-      el('button', { class: 'btn-link piccolo', onclick: () => apriScelta(t) }, 'Cerca'));
+    return el('div', { class: 'fonte' }, el('span', {}, 'Nessun dettaglio trovato'),
+      el('button', { 'data-u': 'titolo-cambia', onclick: () => apriScelta(t) }, 'Cerca i dettagli'));
   }
   return null;
 }
 
 function piattaforme(t) {
   if (vuoto(t.piattaforme)) return null;
-  return el('p', { class: 'piattaforme' }, t.piattaforme.map(p => {
-    const nome = p.link && /^https?:\/\//.test(p.link)
-      ? el('a', { href: p.link, target: '_blank', rel: 'noopener noreferrer' }, p.nome)
-      : el('span', {}, p.nome);
-    return el('span', { class: 'piattaforma' + (p.costoExtra ? ' extra' : '') },
-      nome, p.costoExtra ? ` · ${p.costoExtra}` : '');
-  }));
+  return el('p', { class: 'piattaforme' }, t.piattaforme.map(p =>
+    el('span', { class: 'piattaforma' + (p.costoExtra ? ' extra' : '') }, p.nome, p.costoExtra ? ` · ${p.costoExtra}` : '')));
 }
 
 function bottoneAvvisi(t) {
-  const sempre = !!t.guardando && !t.visto;
+  const sempre = guardando(t);
   const attivo = sempre || !!t.segui;
   return el('button', {
     class: 'btn-avvisi' + (attivo ? ' attivo' : ''),
     'aria-pressed': String(attivo),
     disabled: sempre,
+    'data-u': 'titolo-avvisi',
     title: sempre ? 'Attivi perché la stai guardando' : 'Avvisami quando esce una puntata o stagione nuova',
     onclick: () => toggleSegui(t)
-  }, attivo ? '🔔 Avvisi' : '🔕 Avvisi');
+  }, sempre ? '🔔 Avvisi attivi' : attivo ? '🔕 Togli gli avvisi' : '🔔 Avvisami delle puntate');
 }
 
 // Dove guardarlo in Italia: indicazione preparata dal Lenovo con Gemini (senza ricerca web: "da verificare").
@@ -733,22 +919,41 @@ const TIPI_OFFERTA = [
   ['noleggio', 'Noleggio (costo extra) su'], ['acquisto', 'Acquisto (costo extra) su']
 ];
 
-function piattaformeItalia(t) {
+// dentro=false: sulla scheda solo se c'è un'indicazione; dentro=true: sotto "⋯" anche "non sicuro".
+function piattaformeItalia(t, dentro) {
   const tutte = lenovo.piattaforme && lenovo.piattaforme.titoli;
   const p = tutte && tutte[t.id];
-  // Solo i dati che Gemini ha verificato con la ricerca Google (certezza "sicuro") vengono mostrati.
-  // Negli altri casi si scrive "non sicuro": mai inventare o andare a memoria.
-  if (!p || (p.certezza !== 'sicuro' && p.certezza !== 'da-verificare')) return el('p', { class: 'italia muto' }, 'In Italia: non sicuro');
+  const nonSicuro = () => dentro ? el('p', { class: 'italia muto' }, 'In Italia: non sicuro. Usa «Cerca dove vederlo».') : null;
+  // Mai inventare o andare a memoria: senza un'indicazione si scrive "non sicuro".
+  if (!p || (p.certezza !== 'sicuro' && p.certezza !== 'da-verificare')) return nonSicuro();
   const righe = TIPI_OFFERTA.filter(([k]) => !vuoto(p[k])).map(([k, nome]) => `${nome} ${p[k].join(', ')}`);
+  if (dentro) return null; // l'indicazione c'è già sulla scheda
   // Gemini senza ricerca ricorda a memoria: mai mostrato come certo, sempre "da verificare".
   if (p.certezza === 'da-verificare') {
-    if (!righe.length) return el('p', { class: 'italia muto' }, 'In Italia: non sicuro');
+    if (!righe.length) return null;
     return el('p', { class: 'italia da-verificare' }, el('strong', {}, 'In Italia, da verificare: '), righe.join(' · '),
       el('small', { class: 'muto' }, ' (Gemini, può sbagliare)'));
   }
-  if (!righe.length) return el('p', { class: 'italia muto' }, 'In Italia: non risulta su nessuna piattaforma (dato di Gemini)');
-  return el('p', { class: 'italia' }, el('strong', {}, 'In Italia: '), righe.join(' · '),
-    el('small', { class: 'muto' }, ' (Gemini con ricerca Google)'));
+  if (!righe.length) return el('p', { class: 'italia muto' }, 'In Italia: non risulta su nessuna piattaforma');
+  return el('p', { class: 'italia' }, el('strong', {}, 'In Italia: '), righe.join(' · '));
+}
+
+function episodi(t) {
+  return el('div', { class: 'episodi' }, t.stagioni.map((s, si) => {
+    if (!s.episodi.length) return null;
+    const visti = s.episodi.filter(Boolean).length;
+    return el('div', { class: 'stagione' },
+      el('div', { class: 'stagione-testa' },
+        el('strong', {}, `Stagione ${s.numero}`),
+        el('span', { class: 'muto' }, ` ${visti}/${s.episodi.length}`),
+        visti < s.episodi.length
+          ? el('button', { class: 'btn-stagione', 'data-u': 'stagione-segna', onclick: () => segnaStagione(t, si) }, '✓ Segna tutta')
+          : el('button', { class: 'btn-stagione fatta', 'data-u': 'stagione-togli', onclick: () => togliStagione(t, si) }, 'Togli le spunte')),
+      el('div', { class: 'griglia' }, s.episodi.map((v, ei) =>
+        el('button', { class: 'ep' + (v ? ' fatto' : ''), 'aria-pressed': String(!!v), 'data-u': 'episodio',
+          'aria-label': `Episodio ${ei + 1}${v ? ', visto' : ''}`, onclick: () => toggleEpisodio(t, si, ei) },
+          v ? `✓ ${ei + 1}` : String(ei + 1)))));
+  }));
 }
 
 /* ---------- Dove guardarlo + le mie piattaforme ---------- */
@@ -807,17 +1012,20 @@ function rigaSuMie(t) {
     el('small', { class: 'muto' }, dubbio ? ' (da verificare: indicazione di Gemini)' : ` (secondo ${t.fonte ? t.fonte.nome : 'la fonte'})`));
 }
 
-document.getElementById('btn-mie').addEventListener('click', () => {
+function vistaPiattaforme() {
   const scelte = new Set(miePiattaforme());
-  document.getElementById('elenco-mie').replaceChildren(...PIATTAFORME_SCELTA.map(p =>
-    el('label', { class: 'riga-mia' },
-      el('input', { type: 'checkbox', checked: scelte.has(p.id), onchange: e => {
-        e.target.checked ? scelte.add(p.id) : scelte.delete(p.id);
+  return [el('p', { class: 'sub' }, 'Tocca quelle che hai: i titoli che ci sono si colorano di verde.'),
+    ...PIATTAFORME_SCELTA.map(p => el('button', {
+      class: 'riga riga-mia' + (scelte.has(p.id) ? ' on' : ''), 'aria-pressed': String(scelte.has(p.id)), 'data-u': 'piattaforma',
+      onclick: () => {
+        const prima = JSON.stringify([...scelte]);
+        scelte.has(p.id) ? scelte.delete(p.id) : scelte.add(p.id);
         localStorage.setItem(CHIAVE_MIE, JSON.stringify([...scelte]));
         ridisegna();
-      } }), p.nome)));
-  document.getElementById('dlg-mie').showModal();
-});
+        toast(scelte.has(p.id) ? `${p.nome} aggiunta` : `${p.nome} tolta`, () => { localStorage.setItem(CHIAVE_MIE, prima); ridisegna(); });
+      }
+    }, el('span', {}, p.nome), el('span', { class: 'spunta', 'aria-hidden': 'true' }, scelte.has(p.id) ? '✓' : '')))];
+}
 
 /* ---------- Per te: consigli di Gemini preparati dal Lenovo ---------- */
 
@@ -837,46 +1045,94 @@ function aggiungiConsiglio(c) {
     titolo: c.titolo, tipo: c.tipo === 'serie' ? 'serie' : 'film', sezione: '', generi: [],
     note: c.motivo ? 'Consigliato: ' + c.motivo : ''
   };
-  dati.titoli.push(t);
-  salvaERidisegna();
+  conAnnulla(`Aggiunto «${c.titolo}» in Da vedere`, () => { dati.titoli.push(t); salvaERidisegna(); });
   arricchisci(t);
 }
 
 function nascondiConsiglio(c) {
-  dati.nascosti = [...(dati.nascosti || []), c.titolo].slice(-300);
-  salvaERidisegna();
+  conAnnulla('Consiglio scartato', () => { dati.nascosti = [...(dati.nascosti || []), c.titolo].slice(-300); salvaERidisegna(); });
 }
 
-function schedaPerTe() {
+function vistaPerTe() {
   const lista = consigliVisibili();
   const c = lenovo.consigli;
-  const testa = el('p', { class: 'muto perte-testa' }, c && c.aggiornato
-    ? `Scelti da ${c.fonte || 'Gemini'} in base a quello che hai visto · aggiornati il ${new Date(c.aggiornato).toLocaleDateString('it-IT')}`
-    : 'I consigli li prepara il Lenovo, una volta al giorno, in base ai titoli che hai visto.');
   if (!lista.length) {
-    const motivo = !window.Sync || !Sync.haChiave() || ['noaccesso', 'nochiave', 'chiavescaduta'].includes(statoSync.codice)
-      ? 'Per avere i consigli serve la copia nel tuo archivio (vedi l\'avviso in alto).'
-      : c && c.titoli && c.titoli.length ? 'Hai già aggiunto o scartato tutti i consigli: domani ne arrivano di nuovi.'
-        : 'Ancora nessun consiglio: arrivano entro un giorno. Più titoli segni come visti, più sono precisi.';
-    return el('section', { class: 'gruppo' }, testa, el('p', { class: 'vuoto' }, motivo));
+    if (!window.Sync || copiaFerma()) {
+      return [statoVuoto('⭐', 'I consigli sono fermi: la copia della lista non arriva al computer di casa.',
+        'Guarda cosa fare: è una cosa sola.',
+        el('button', { class: 'pri', 'data-u': 'perte-risolvi', onclick: () => vai('archivio') }, 'Vedi cosa fare'))];
+    }
+    const giaTutti = c && c.titoli && c.titoli.length;
+    return [statoVuoto('⭐', giaTutti ? 'Hai già aggiunto o scartato tutti i consigli.' : 'Ancora nessun consiglio.',
+      giaTutti ? 'Domani ne arrivano di nuovi. Intanto scegli dalla tua lista.' : 'Arrivano entro un giorno. Più titoli segni come visti, più sono precisi.',
+      el('button', { class: 'sec', 'data-u': 'perte-davedere', onclick: () => vai('davedere') }, 'Apri Da vedere'))];
   }
-  return el('section', { class: 'gruppo' }, testa, lista.map(x =>
-    el('article', { class: 'card titolo consiglio' },
-      el('div', { class: 'corpo' },
-        el('h3', {}, x.titolo, x.anno ? el('small', {}, ` (${x.anno})`) : null),
-        el('div', { class: 'meta' }, el('span', { class: 'pill' }, x.tipo === 'serie' ? 'Serie' : 'Film'),
-          x.titoloOriginale && normalizzaTitolo(x.titoloOriginale) !== normalizzaTitolo(x.titolo)
-            ? el('span', { class: 'muto' }, x.titoloOriginale) : null),
-        x.motivo ? el('p', { class: 'motivo' }, x.motivo) : null,
-        el('div', { class: 'azioni' },
-          el('button', { class: 'ok', onclick: () => aggiungiConsiglio(x) }, '+ Da vedere'),
-          el('button', { onclick: () => nascondiConsiglio(x) }, 'No, grazie'))))));
+  return [el('p', { class: 'sub' }, c && c.aggiornato
+    ? `Scelti da ${c.fonte || 'Gemini'} in base ai tuoi visti · ${new Date(c.aggiornato).toLocaleDateString('it-IT')}`
+    : 'Scelti in base ai titoli che hai visto.'),
+  ...lista.map(x => el('article', { class: 'card titolo consiglio' },
+    el('div', { class: 'corpo' },
+      el('h3', {}, x.titolo, x.anno ? el('small', {}, ` (${x.anno})`) : null),
+      el('div', { class: 'meta' }, el('span', { class: 'pill' }, x.tipo === 'serie' ? 'Serie' : 'Film'),
+        x.titoloOriginale && normalizzaTitolo(x.titoloOriginale) !== normalizzaTitolo(x.titolo)
+          ? el('span', { class: 'muto' }, x.titoloOriginale) : null),
+      x.motivo ? el('p', { class: 'motivo' }, x.motivo) : null,
+      el('div', { class: 'azioni' },
+        el('button', { class: 'ok', 'data-u': 'perte-aggiungi', onclick: () => aggiungiConsiglio(x) }, '+ Metti in Da vedere'),
+        el('button', { 'data-u': 'perte-scarta', onclick: () => nascondiConsiglio(x) }, 'Non mi interessa')))))];
 }
 
-/* ---------- Copia nell'archivio privato (sync.js) ---------- */
+/* ---------- Altro e le sue pagine ---------- */
+
+function riga(id, nome, destra, punto) {
+  return el('button', { class: 'riga', 'data-u': 'altro-' + id, onclick: () => id === 'come' ? apriTutorial() : vai(id) },
+    el('span', {}, nome, punto ? el('i', { class: 'punto in-riga', 'aria-label': 'da guardare' }) : null),
+    el('span', { class: 'destra' }, destra || '›'));
+}
+
+function vistaAltro() {
+  const ferma = copiaFerma();
+  const nMie = miePiattaforme().length;
+  return [
+    riga('come', 'Come funziona'),
+    riga('novita', 'Novità', null, haNovita()),
+    riga('piattaforme', 'Le mie piattaforme', nMie ? `${nMie} scelte ›` : 'nessuna ›'),
+    riga('archivio', 'Copia automatica', ferma ? 'ferma ›' : null, ferma),
+    riga('copia', 'Salva una copia'),
+    riga('fonti', 'Da dove vengono i dati'),
+    el('p', { class: 'versione' }, `Watchlist versione ${VERSIONE_APP}`)
+  ];
+}
+
+function vistaCopia() {
+  return [el('p', { class: 'sub' }, 'Salva tutta la lista in un file sul telefono.'),
+    el('button', { class: 'pri', 'data-u': 'copia-salva', onclick: salvaCopia }, 'Salva una copia'),
+    el('h2', { class: 'cg' }, 'Hai già una copia?'),
+    el('p', { class: 'muto' }, 'Aggiunge solo i titoli che mancano. Quelli che hai restano come sono.'),
+    el('label', { class: 'btn block', 'data-u': 'copia-ripristina' }, 'Riprendi i titoli da una copia',
+      el('input', { type: 'file', accept: 'application/json,.json', hidden: true, onchange: ripristinaCopia }))];
+}
+
+function vistaFonti() {
+  const voci = [];
+  if (fontiAttive()) {
+    voci.push(el('p', {}, 'Copertine, episodi e descrizioni arrivano da queste fonti gratuite (licenza CC BY-SA):'));
+    for (const c of Fonti.crediti) {
+      voci.push(el('a', { class: 'riga', href: c.link, target: '_blank', rel: 'noopener noreferrer', 'data-u': 'fonti-link' },
+        el('span', {}, c.nome), el('span', { class: 'destra' }, c.cosa)));
+    }
+  }
+  voci.push(el('p', {}, 'Piattaforme in Italia e consigli «Per te»: Gemini.'),
+    el('p', {}, 'Le piattaforme di Gemini sono da verificare.'),
+    el('p', { class: 'muto' }, 'Per saperlo davvero tocca «Cerca dove vederlo».'));
+  return voci;
+}
+
+/* ---------- Copia automatica nell'archivio privato (sync.js) ---------- */
 
 const statoSync = { codice: null, quando: null, inCorso: false, ancora: false };
 let timerSync = null;
+const codiceSync = () => statoSync.codice || (window.Sync && !Sync.haChiave() ? 'nochiave' : null);
 
 function programmaSync() {
   if (!window.Sync) return;
@@ -894,6 +1150,7 @@ async function sincronizzaOra() {
     const r = await Sync.sincronizza(dati);
     statoSync.codice = r.stato;
     if (r.stato === 'ok') statoSync.quando = new Date();
+    else Uso.errore('copia-' + r.stato);
     // Se Otto ha cambiato qualcosa mentre si copiava, l'unione tiene anche quello
     // (e la sua modifica parte con la prossima copia, già programmata).
     if (r.dati) { dati = Sync.unisci(dati, r.dati); salvaDati(true); }
@@ -906,6 +1163,7 @@ async function sincronizzaOra() {
     }
   } catch (e) {
     statoSync.codice = 'rete';
+    Uso.errore('rete');
     console.warn('Copia nell\'archivio non riuscita (riproverò)', e);
   } finally {
     statoSync.inCorso = false;
@@ -915,50 +1173,32 @@ async function sincronizzaOra() {
   else arricchisciTutti(); // anche se la copia non è riuscita: copertine ed episodi non dipendono dall'archivio
 }
 
+const INDIRIZZO_CENTRALE = 'https://andreaguiotto02-8.github.io/centrale/index.html';
+// Per ogni stato: cosa succede (una frase) e la sola cosa da fare.
 const TESTI_SYNC = {
-  nochiave: 'Avvisi e consigli fermi. Fai solo questo: apri l\'app Centrale su questo telefono e incolla la chiave.',
-  chiavescaduta: 'Avvisi e consigli fermi: la chiave è scaduta. Fai solo questo: apri l\'app Centrale e incolla la chiave nuova.',
-  noaccesso: 'Avvisi e consigli fermi. Fai solo questo: nell\'app Centrale tocca «Cambia chiave» e incollala di nuovo.',
-  illeggibile: 'La tua lista è al sicuro sul telefono, ma la copia è ferma. Fai solo questo: scrivi a Claude «sistema la copia della Watchlist».',
-  bloccato: 'La tua lista è al sicuro sul telefono, ma la copia è ferma. Fai solo questo: scrivi a Claude «sistema la copia della Watchlist».',
-  rete: 'Copia non riuscita (manca la rete?): non devi fare niente, riprovo da sola.'
+  nochiave: ['La copia automatica è ferma: su questo telefono manca la chiave della Centrale.', 'Apri l\'app Centrale e incolla la chiave.', 'centrale'],
+  chiavescaduta: ['La copia automatica è ferma: la chiave della Centrale è scaduta.', 'Apri l\'app Centrale e incolla la chiave nuova.', 'centrale'],
+  noaccesso: ['La copia automatica è ferma: la chiave non apre l\'archivio.', 'Nell\'app Centrale tocca «Cambia chiave» e incollala di nuovo.', 'centrale'],
+  illeggibile: ['La tua lista è al sicuro sul telefono, ma la copia è ferma.', 'Scrivi a Claude: «sistema la copia della Watchlist».', null],
+  bloccato: ['La tua lista è al sicuro sul telefono, ma la copia è ferma.', 'Scrivi a Claude: «sistema la copia della Watchlist».', null],
+  rete: ['Copia non riuscita: forse manca la rete.', 'Non devi fare niente: riprovo da sola.', 'riprova']
 };
 
-function aggiornaStatoSync() {
-  const box = document.getElementById('stato-sync');
-  if (!box) return;
-  const c = statoSync.codice || (window.Sync && !Sync.haChiave() ? 'nochiave' : null);
-  box.className = 'stato-sync' + (c && c !== 'ok' ? ' avviso' : '');
-  // Se la copia è ferma e serve Otto, l'avviso sta in alto; altrimenti resta in fondo.
-  if (['nochiave', 'chiavescaduta', 'noaccesso', 'illeggibile', 'bloccato'].includes(c)) {
-    document.querySelector('header.top').after(box);
-  } else {
-    document.querySelector('.piede details').before(box);
+function vistaArchivio() {
+  const intro = el('p', { class: 'sub' }, 'La lista si copia da sola nel tuo archivio privato. Serve per avvisi delle puntate e consigli «Per te».');
+  if (!window.Sync) return [intro];
+  const c = codiceSync();
+  if (c === 'ok') {
+    return [intro, el('div', { class: 'card esito-ok' }, `Tutto a posto: copia aggiornata alle ${statoSync.quando.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}.`)];
   }
-  box.textContent = !window.Sync ? '' : c === 'ok'
-    ? `Copia nel tuo archivio privato: aggiornata alle ${statoSync.quando.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}`
-    : c ? TESTI_SYNC[c] || '' : (Sync.haChiave() ? 'Copia nel tuo archivio privato: controllo…' : TESTI_SYNC.nochiave);
+  if (!c) return [intro, el('div', { class: 'card' }, statoSync.inCorso ? 'Sto copiando…' : 'Controllo la copia…')];
+  const [frase, fare, tasto] = TESTI_SYNC[c] || TESTI_SYNC.rete;
+  return [intro, el('div', { class: 'card avviso-giallo' }, el('p', {}, frase), el('p', {}, el('strong', {}, fare))),
+    tasto === 'centrale' ? el('a', { class: 'btn pri block', href: INDIRIZZO_CENTRALE, 'data-u': 'archivio-centrale' }, 'Apri l\'app Centrale')
+      : tasto === 'riprova' ? el('button', { class: 'pri block', 'data-u': 'archivio-riprova', onclick: () => { statoSync.codice = null; ridisegna(); sincronizzaOra(); } }, 'Riprova adesso') : null];
 }
 
-function episodi(t) {
-  return el('div', { class: 'episodi' }, t.stagioni.map((s, si) => {
-    if (!s.episodi.length) return null;
-    const visti = s.episodi.filter(Boolean).length;
-    return el('div', { class: 'stagione' },
-      el('div', { class: 'stagione-testa' },
-        el('strong', {}, `Stagione ${s.numero}`),
-        el('span', { class: 'muto' }, ` ${visti}/${s.episodi.length}`),
-        visti < s.episodi.length
-          ? el('button', { class: 'btn-link btn-stagione', onclick: () => segnaStagione(t, si) }, '✓ Segna tutta la stagione')
-          : el('button', { class: 'btn-link btn-stagione fatta', onclick: () => togliStagione(t, si) }, 'Stagione vista ✓ · togli')),
-      el('div', { class: 'griglia' }, s.episodi.map((v, ei) =>
-        el('label', { class: 'ep' + (v ? ' fatto' : '') },
-          el('input', { type: 'checkbox', checked: !!v, onchange: () => toggleEpisodio(t, si, ei) }),
-          ei + 1))));
-  }));
-}
-
-/* ---------- Novità della versione ---------- */
+/* ---------- Novità della versione (in Altro, con un pallino: non copre la Home) ---------- */
 
 const CHIAVE_NOVITA = 'watchlist.novita.vista';
 let novita = [];
@@ -968,49 +1208,78 @@ async function caricaNovita() {
     const r = await fetch('novita.json?t=' + Date.now(), { cache: 'no-store' });
     novita = r.ok ? await r.json() : [];
   } catch (e) { novita = []; }
-  const attuale = novita.find(n => n.ver === VERSIONE_APP);
-  const vista = localStorage.getItem(CHIAVE_NOVITA);
-  // Chi apre l'app per la prima volta (lista vuota) non riceve l'avviso.
-  if (!vista && !dati.titoli.length) return localStorage.setItem(CHIAVE_NOVITA, VERSIONE_APP);
-  if (!attuale || vista === VERSIONE_APP || document.querySelector('dialog[open]')) return;
-  mostraNovita([attuale]); // da sola, una volta, solo la versione nuova
+  // Chi apre l'app per la prima volta (lista vuota) non ha novità da leggere.
+  if (!localStorage.getItem(CHIAVE_NOVITA) && !dati.titoli.length) localStorage.setItem(CHIAVE_NOVITA, VERSIONE_APP);
+  ridisegna();
 }
 
-function mostraNovita(versioni) {
-  const nuova = versioni.length === 1;
-  document.getElementById('titolo-novita').textContent = nuova ? `Novità ${versioni[0].ver}` : 'Novità';
-  document.getElementById('elenco-novita').replaceChildren(...(versioni.length ? versioni.map(n =>
-    el('section', { class: 'novita' }, nuova ? null : el('h3', {}, `Versione ${n.ver}`, el('small', { class: 'muto' }, ` · ${n.il}`)),
-      el('ul', {}, n.cosa.map(c => el('li', {}, c)))))
-    : [el('p', { class: 'muto' }, 'Elenco non disponibile adesso.')]));
-  const d = document.getElementById('dlg-novita');
-  if (!d.open) d.showModal();
-  localStorage.setItem(CHIAVE_NOVITA, VERSIONE_APP); // vista: non si riapre da sola
+function vistaNovita() {
+  localStorage.setItem(CHIAVE_NOVITA, VERSIONE_APP); // vista: il pallino sparisce
+  setTimeout(() => { if (stato.vista === 'novita') aggiornaPallino(); }, 0);
+  if (!novita.length) {
+    return [statoVuoto('📰', 'Non riesco a leggere le novità adesso.', 'Forse manca la rete. Riprova tra poco.',
+      el('button', { class: 'sec', 'data-u': 'novita-riprova', onclick: caricaNovita }, 'Riprova'))];
+  }
+  return novita.slice(0, 8).map((n, i) => el('section', { class: 'card novita' },
+    el('h2', {}, i === 0 ? 'Ultima versione' : `Versione ${n.ver}`, el('small', { class: 'muto' }, ` · ${new Date(n.il).toLocaleDateString('it-IT')}`)),
+    el('ul', {}, n.cosa.slice(0, 6).map(c => el('li', {}, c)))));
+}
+function aggiornaPallino() {
+  const p = haNovita() || copiaFerma();
+  document.querySelectorAll('#barra .punto, #schede .punto').forEach(x => { if (!p) x.remove(); });
 }
 
-document.getElementById('btn-novita').addEventListener('click', () => mostraNovita(novita));
-// Toccando fuori si chiudono (non il modulo: si perderebbe quello che si sta scrivendo).
-for (const id of ['dlg-novita', 'dlg-mie', 'scelta']) {
-  const d = document.getElementById(id);
-  d.addEventListener('click', e => { if (e.target === d) { ricercaN++; d.close(); } });
+/* ---------- Primo avvio: mini-tutorial di 3 schede ---------- */
+
+const SCHEDE_TUTORIAL = [
+  ['🎬', 'A cosa serve', 'Tieni insieme i film e le serie da vedere e quelli già visti.'],
+  ['➕', 'La cosa che fai di più', 'In Home tocca «Aggiungi titolo»: copertina ed episodi arrivano da soli.'],
+  ['⋯', 'Dove trovi il resto', 'Piattaforme, copia della lista e novità sono in «Altro». Lì c\'è anche «Come funziona».']
+];
+let schedaTutorial = 0;
+
+function apriTutorial() { Uso.schermata('tutorial'); mostraSchedaTutorial(0); }
+function mostraSchedaTutorial(i) {
+  schedaTutorial = i;
+  const [ico, tit, txt] = SCHEDE_TUTORIAL[i];
+  document.getElementById('tutorial').hidden = false;
+  document.getElementById('t-ico').textContent = ico;
+  document.getElementById('t-tit').textContent = tit;
+  document.getElementById('t-txt').textContent = txt;
+  document.getElementById('t-punti').replaceChildren(...SCHEDE_TUTORIAL.map((_, k) => el('i', { class: k === i ? 'on' : '' })));
+  document.getElementById('t-avanti').textContent = i === SCHEDE_TUTORIAL.length - 1 ? 'Ho capito' : 'Avanti';
+  document.getElementById('t-salta').hidden = i === SCHEDE_TUTORIAL.length - 1;
+  document.getElementById('t-avanti').focus();
 }
-document.getElementById('cerca').addEventListener('input', e => { stato.cerca = e.target.value.trim(); ridisegna(); });
+function chiudiTutorial() {
+  document.getElementById('tutorial').hidden = true;
+  localStorage.setItem(CHIAVE_TUTORIAL, '1');
+  Uso.schermata(stato.vista);
+}
+document.getElementById('t-avanti').addEventListener('click', () => {
+  if (schedaTutorial < SCHEDE_TUTORIAL.length - 1) mostraSchedaTutorial(schedaTutorial + 1); else chiudiTutorial();
+});
+document.getElementById('t-salta').addEventListener('click', chiudiTutorial);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.getElementById('tutorial').hidden) chiudiTutorial(); });
+
+/* ---------- Eventi comuni ---------- */
+
+document.getElementById('fab').addEventListener('click', () => apriModulo(null));
+document.getElementById('toast-annulla').addEventListener('click', () => { const f = annullaFn; chiudiToast(); if (f) f(); });
+// Toccando fuori si chiude la scelta (non il modulo: si perderebbe quello che si sta scrivendo).
+dlgScelta.addEventListener('click', e => { if (e.target === dlgScelta) { ricercaN++; dlgScelta.close(); } });
+dlg.addEventListener('cancel', () => { if (!stato.inModifica) Uso.abbandono('aggiungi-titolo'); });
+// Misura d'uso: solo il nome fisso del tasto (data-u), mai testi o titoli.
+document.addEventListener('click', e => { const b = e.target.closest('[data-u]'); if (b) Uso.tasto(b.dataset.u); }, true);
 
 /* ---------- Avvio ---------- */
 
-document.getElementById('versione').textContent = 'v' + VERSIONE_APP;
-if (fontiAttive()) {
-  document.getElementById('crediti').replaceChildren('Copertine e dati: ',
-    ...Fonti.crediti.flatMap((c, i) => [i ? ' e ' : '',
-      el('a', { href: c.link, target: '_blank', rel: 'noopener noreferrer' }, c.nome), ` (${c.cosa})`]),
-    ', licenza CC BY-SA.');
-}
-document.getElementById('crediti-piattaforme').replaceChildren(
-  'Piattaforme in Italia e consigli «Per te»: Gemini, senza ricerca su internet: le piattaforme sono solo un\'indicazione «da verificare». Per saperlo davvero usa «Dove guardarlo» (JustWatch).');
-
-if (dati.titoli.some(t => inScheda(t, 'guardando'))) stato.scheda = 'guardando';
-if (location.hash === '#perte') stato.scheda = 'perte'; // link diretto alla scheda "Per te"
-ridisegna();
+try {
+  Uso.init({ app: 'watchlist', versione: VERSIONE_APP, invia: (percorso, json) => window.Sync ? Sync.scriviUso(percorso, json) : Promise.reject() });
+} catch (e) { /* la misura non deve mai fermare l'app */ }
+if (location.hash === '#perte') vai('perte', { senzaStoria: true }); // link diretto ai consigli
+else vai('home');
+if (!localStorage.getItem(CHIAVE_TUTORIAL)) apriTutorial();
 caricaNovita();
 arricchisciTutti(); // subito, senza aspettare l'archivio
 if (window.Sync && Sync.haChiave()) sincronizzaOra();
@@ -1020,6 +1289,7 @@ document.addEventListener('visibilitychange', () => {
   else if (document.visibilityState === 'visible') {
     arricchisciTutti();
     if (window.Sync && Sync.haChiave()) programmaSync();
+    Uso.invia();
   }
 });
 
