@@ -1,4 +1,9 @@
 [
+ { "ver": "1.9.1", "il": "2026-12-10", "cosa": [
+   "Riparato: toccando Home, Da vedere o Visti la schermata restava vuota. Colpa di un dato sulle piattaforme scritto male dal computer di casa: ora l'app lo legge giusto e il computer lo scrive giusto.",
+   "Se in futuro una schermata non si riesce a mostrare, vedi un messaggio chiaro con «Riprova», mai uno schermo vuoto.",
+   "L'app prende sempre la versione più nuova appena è online."
+ ] },
  { "ver": "1.9.0", "il": "2026-12-10", "cosa": [
    "Nuova Home: «Cosa guardo ora» in alto, il tasto arancione «Aggiungi titolo» e la ricerca in tutta la lista.",
    "Barra in basso: Home · Da vedere · Visti · Altro. «Sto guardando» ora è «Cosa guardo ora» in Home; «Tutti» è il filtro «Tutti i titoli» in Da vedere; «Per te» è una tessera in Home.",
