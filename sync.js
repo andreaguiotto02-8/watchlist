@@ -224,5 +224,15 @@
     return out;
   }
 
-  window.Sync = { unisci, perditeNonVolute, sincronizza, leggiLenovo, haChiave: () => !!chiave() };
+  // Misura d'uso (d03): contatori anonimi di un giorno in centrale-data/uso/watchlist-AAAA-MM-GG.json.
+  // Solo quel nome di file è ammesso. 422 = il file c'è già: quel giorno è già stato mandato.
+  async function scriviUso(percorso, oggetto) {
+    if (!chiave()) throw new Error('nochiave');
+    if (!/^uso\/watchlist-\d{4}-\d{2}-\d{2}\.json$/.test(percorso)) throw new Error('percorso');
+    const corpo = { message: 'Watchlist: contatori d\'uso', content: aBase64(JSON.stringify(oggetto)) };
+    const r = await chiama('/contents/' + percorso, { method: 'PUT', body: JSON.stringify(corpo) });
+    if (!r.ok && r.status !== 422) throw new Error('uso ' + r.status);
+  }
+
+  window.Sync = { unisci, perditeNonVolute, sincronizza, leggiLenovo, scriviUso, haChiave: () => !!chiave() };
 })();
