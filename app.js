@@ -2,7 +2,7 @@
 
 /* ---------- Dati (salvati solo sul telefono) ---------- */
 
-const VERSIONE_APP = '1.9.0'; // aumentare a ogni pubblicazione (anche in sw.js)
+const VERSIONE_APP = '1.9.1'; // aumentare a ogni pubblicazione (anche in sw.js)
 const CHIAVE = 'watchlist.dati.v1';
 const CHIAVE_LENOVO = 'watchlist.lenovo.v1'; // piattaforme, consigli e avvisi preparati dal Lenovo
 const CHIAVE_TUTORIAL = 'watchlist.tutorial.visto';
@@ -637,7 +637,42 @@ document.getElementById('indietro').addEventListener('click', indietro);
 function haNovita() { return localStorage.getItem(CHIAVE_NOVITA) !== VERSIONE_APP && novita.some(n => n.ver === VERSIONE_APP); }
 function copiaFerma() { return ['nochiave', 'chiavescaduta', 'noaccesso', 'illeggibile', 'bloccato'].includes(codiceSync()); }
 
+/* ---------- Rete di sicurezza: mai uno schermo vuoto ----------
+ * Se una schermata non si riesce a disegnare (dati strani, errore nel codice) compare un messaggio chiaro
+ * con «Riprova», la barra resta usabile e l'errore si conta (solo il nome della schermata). */
+let tentativiVista = 0;
+function segnalaErrore(dove, e) {
+  console.error('Watchlist: non riesco a disegnare ' + dove, e);
+  try { Uso.errore('vista-' + dove); } catch (x) { /* la misura non deve mai fermare l'app */ }
+}
+function erroreVista(v) {
+  return el('div', { class: 'vuoto errore-vista', role: 'alert' },
+    el('div', { class: 'ico-grande', 'aria-hidden': 'true' }, '⚠️'),
+    el('p', { class: 'vuoto-frase' }, 'Non riesco a mostrare questa schermata.'),
+    el('p', { class: 'muto' }, 'I tuoi titoli sono al sicuro. Tocca «Riprova».'),
+    el('button', { class: 'pri', 'data-u': 'errore-riprova', onclick: () => {
+      // Al secondo tentativo ricarica l'app intera (prende anche la versione più nuova).
+      if (++tentativiVista >= 2) { tentativiVista = 0; location.reload(); } else ridisegna();
+    } }, 'Riprova'),
+    v !== 'home' ? el('button', { class: 'sec', 'data-u': 'errore-home', onclick: () => vai('home') }, 'Vai alla Home') : null);
+}
+function controllaSchermata() {
+  const main = document.getElementById('vista');
+  if (main && !main.children.length) main.replaceChildren(erroreVista(stato.vista));
+}
+window.addEventListener('error', () => setTimeout(controllaSchermata, 0));
+window.addEventListener('unhandledrejection', () => setTimeout(controllaSchermata, 0));
+
 function ridisegna() {
+  try { ridisegnaTutto(); }
+  catch (e) {
+    segnalaErrore(stato.vista, e);
+    try { document.getElementById('fab').hidden = true; } catch (x) { /* niente */ }
+    document.getElementById('vista').replaceChildren(erroreVista(stato.vista));
+  }
+}
+
+function ridisegnaTutto() {
   const v = stato.vista;
   const sotto = SOTTO[v];
   const attiva = madre(v);
@@ -665,9 +700,20 @@ function ridisegna() {
   // Il campo di ricerca della Home non si ridisegna mentre si scrive (resta il cursore).
   const cerca = document.getElementById('cerca-home');
   const tieniCerca = v === 'home' && cerca && document.activeElement === cerca;
-  if (tieniCerca) { document.getElementById('home-corpo').replaceChildren(...homeCorpo().flat(3).filter(Boolean)); aggiornaBottoneAggiungi(); }
-  else main.replaceChildren(...[].concat(disegni[v]()).flat(3).filter(Boolean));
   document.getElementById('fab').hidden = !(v === 'davedere' && dati.titoli.some(daVedere));
+  let parti;
+  try {
+    parti = (tieniCerca ? homeCorpo() : [].concat(disegni[v]())).flat(3).filter(Boolean);
+    if (!parti.length) throw new Error('schermata vuota');
+  } catch (e) {
+    segnalaErrore(v, e);
+    main.replaceChildren(erroreVista(v));
+    document.getElementById('fab').hidden = true;
+    return;
+  }
+  tentativiVista = 0;
+  if (tieniCerca) { document.getElementById('home-corpo').replaceChildren(...parti); aggiornaBottoneAggiungi(); }
+  else main.replaceChildren(...parti);
 }
 
 /* ---------- Home ---------- */
@@ -806,7 +852,18 @@ function alterna(chiave) {
 }
 
 // Sulla riga le azioni di tutti i giorni (1 tocco); il resto sta sotto "⋯".
+// Un titolo con dati strani non deve far sparire tutta la schermata: si mostra solo il suo nome.
 function cartella(t, opz = {}) {
+  try { return cartellaTitolo(t, opz); }
+  catch (e) {
+    segnalaErrore('titolo', e);
+    return el('article', { class: 'card titolo' }, el('div', { class: 'corpo' },
+      el('h3', {}, String((t && t.titolo) || 'Titolo')),
+      el('p', { class: 'muto' }, 'Non riesco a mostrare i dettagli di questo titolo.')));
+  }
+}
+
+function cartellaTitolo(t, opz = {}) {
   const { tot, visti } = conteggioEpisodi(t);
   const aperto = stato.aperti.has(t.id);
   const altro = stato.aperti.has('m:' + t.id);
@@ -919,6 +976,13 @@ const TIPI_OFFERTA = [
   ['noleggio', 'Noleggio (costo extra) su'], ['acquisto', 'Acquisto (costo extra) su']
 ];
 
+// Il Lenovo a volte scriveva un nome solo come testo ("Disney+") o un elenco vuoto come {}:
+// qui diventa sempre un elenco di nomi (era la causa delle schermate vuote della 1.9.0).
+function listaOfferte(v) {
+  if (typeof v === 'string') return v.trim() ? [v.trim()] : [];
+  return Array.isArray(v) ? v.filter(x => typeof x === 'string' && x.trim()) : [];
+}
+
 // dentro=false: sulla scheda solo se c'è un'indicazione; dentro=true: sotto "⋯" anche "non sicuro".
 function piattaformeItalia(t, dentro) {
   const tutte = lenovo.piattaforme && lenovo.piattaforme.titoli;
@@ -926,7 +990,7 @@ function piattaformeItalia(t, dentro) {
   const nonSicuro = () => dentro ? el('p', { class: 'italia muto' }, 'In Italia: non sicuro. Usa «Cerca dove vederlo».') : null;
   // Mai inventare o andare a memoria: senza un'indicazione si scrive "non sicuro".
   if (!p || (p.certezza !== 'sicuro' && p.certezza !== 'da-verificare')) return nonSicuro();
-  const righe = TIPI_OFFERTA.filter(([k]) => !vuoto(p[k])).map(([k, nome]) => `${nome} ${p[k].join(', ')}`);
+  const righe = TIPI_OFFERTA.filter(([k]) => listaOfferte(p[k]).length).map(([k, nome]) => `${nome} ${listaOfferte(p[k]).join(', ')}`);
   if (dentro) return null; // l'indicazione c'è già sulla scheda
   // Gemini senza ricerca ricorda a memoria: mai mostrato come certo, sempre "da verificare".
   if (p.certezza === 'da-verificare') {
@@ -996,7 +1060,7 @@ function piattaformeDelTitolo(t) {
   (t.piattaforme || []).forEach(p => p && p.nome && aggiungi(p.nome, 'fonte'));
   const g = lenovo.piattaforme && lenovo.piattaforme.titoli && lenovo.piattaforme.titoli[t.id];
   if (g && (g.certezza === 'sicuro' || g.certezza === 'da-verificare')) {
-    for (const k of ['abbonamento', 'gratis', 'pubblicita']) (g[k] || []).forEach(n => aggiungi(n, g.certezza === 'sicuro' ? 'fonte' : 'gemini'));
+    for (const k of ['abbonamento', 'gratis', 'pubblicita']) listaOfferte(g[k]).forEach(n => aggiungi(n, g.certezza === 'sicuro' ? 'fonte' : 'gemini'));
   }
   return trovate;
 }
@@ -1295,5 +1359,17 @@ document.addEventListener('visibilitychange', () => {
 
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+    .then(reg => {
+      reg.update().catch(() => {});
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+    }).catch(() => {}));
+  // Arriva una versione nuova mentre l'app è aperta: si ricarica da sola (non mentre si scrive in una finestra).
+  const giaControllata = !!navigator.serviceWorker.controller;
+  let ricaricata = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!giaControllata || ricaricata || [...document.querySelectorAll('dialog')].some(x => x.open)) return;
+    ricaricata = true;
+    location.reload();
+  });
 }
