@@ -1,4 +1,12 @@
 [
+ { "ver": "1.9.0", "il": "2026-12-10", "cosa": [
+   "Nuova Home: «Cosa guardo ora» in alto, il tasto arancione «Aggiungi titolo» e la ricerca in tutta la lista.",
+   "Barra in basso: Home · Da vedere · Visti · Altro. «Sto guardando» ora è «Cosa guardo ora» in Home; «Tutti» è il filtro «Tutti i titoli» in Da vedere; «Per te» è una tessera in Home.",
+   "In «Altro»: Come funziona, Novità, Le mie piattaforme, Copia automatica, Salva una copia, Da dove vengono i dati. La versione si legge solo lì.",
+   "Dopo ogni modifica compare una conferma con «Annulla» per 5 secondi.",
+   "Niente più avviso giallo in cima: se la copia automatica si ferma vedi un pallino su «Altro» e lì trovi cosa fare.",
+   "L'app conta in forma anonima quali schermate e tasti usi (mai titoli o testi), per migliorarla."
+ ] },
  { "ver": "1.8.0", "il": "2026-12-07", "cosa": [
    "Riparata la copia della lista: ora arriva al computer di casa, quindi ripartono avvisi delle puntate nuove e consigli «Per te».",
    "Se la copia si ferma, l'avviso giallo dice una sola cosa da fare."
