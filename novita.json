@@ -1,5 +1,10 @@
 [
- { "ver": "1.9.1", "il": "2026-12-10", "cosa": [
+ { "ver": "1.10.0", "il": "2026-12-27", "cosa": [
+   "Da vedere e Visti ora sono una galleria di copertine grandi. Tocchi una copertina e si apre la scheda con trama e tasti. Se preferisci la lista, c'è il tasto «Elenco».",
+   "Saghe: in Home tocca «Aggiungi una saga» (es. Harry Potter), scegli i film in ordine di uscita e vengono aggiunti tutti. Vedi «3 su 8 visti».",
+   "In Home c'è «Cosa guardo stasera?»: ti propone 3 titoli (una puntata, un film o come capita), prima quelli sulle tue piattaforme."
+ ] },
+{ "ver": "1.9.1", "il": "2026-12-10", "cosa": [
    "Riparato: toccando Home, Da vedere o Visti la schermata restava vuota. Colpa di un dato sulle piattaforme scritto male dal computer di casa: ora l'app lo legge giusto e il computer lo scrive giusto.",
    "Se in futuro una schermata non si riesce a mostrare, vedi un messaggio chiaro con «Riprova», mai uno schermo vuoto.",
    "L'app prende sempre la versione più nuova appena è online."
