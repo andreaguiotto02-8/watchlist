@@ -10,8 +10,8 @@
   <title>Watchlist</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icona.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="design.css?v=1.9.1">
-  <link rel="stylesheet" href="style.css?v=1.9.1">
+  <link rel="stylesheet" href="design.css?v=1.10.0">
+  <link rel="stylesheet" href="style.css?v=1.10.0">
 </head>
 <body>
   <header class="top">
@@ -53,6 +53,10 @@
     </form>
   </dialog>
 
+  <dialog id="saga-dlg">
+    <div id="saga-corpo"></div>
+  </dialog>
+
   <dialog id="modulo">
     <form id="form-titolo" method="dialog">
       <h2 id="modulo-titolo">Aggiungi titolo</h2>
@@ -75,6 +79,10 @@
         <label id="campo-episodi">Episodi per stagione <small>(es. 10, 8, 8)</small>
           <input name="episodi" inputmode="numeric" maxlength="200" autocomplete="off">
         </label>
+        <label>Saga <small>(es. Harry Potter: i film con lo stesso nome stanno insieme)</small>
+          <input name="saga" list="elenco-saghe" maxlength="80" autocomplete="off">
+          <datalist id="elenco-saghe"></datalist>
+        </label>
         <label>Note
           <textarea name="note" rows="2" maxlength="1000"></textarea>
         </label>
@@ -87,9 +95,9 @@
       </div>
     </form>
   </dialog>
-  <script src="uso.js?v=1.9.1"></script>
-  <script src="fonti.js?v=1.9.1"></script>
-  <script src="sync.js?v=1.9.1"></script>
-  <script src="app.js?v=1.9.1"></script>
+  <script src="uso.js?v=1.10.0"></script>
+  <script src="fonti.js?v=1.10.0"></script>
+  <script src="sync.js?v=1.10.0"></script>
+  <script src="app.js?v=1.10.0"></script>
 </body>
 </html>
