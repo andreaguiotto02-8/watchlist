@@ -162,3 +162,29 @@ dialog details.det { background: var(--pan2); }
 .candidato img, .mini-segnaposto { flex: 0 0 40px; width: 40px; height: 60px; border-radius: 6px; object-fit: cover; background: var(--pan2); }
 .candidato-testo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .candidato-testo small { font-size: 13px; }
+
+/* v1.10.0: galleria di copertine, saghe, «Cosa guardo stasera?» */
+.tessere { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
+.due-tasti { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0 4px; }
+.due-tasti .sec { padding: 8px 6px; line-height: 1.2; }
+.griglia { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 10px; margin-bottom: 12px; }
+@media (min-width: 560px) { .griglia { grid-template-columns: repeat(4, 1fr); } }
+.tess { display: flex; flex-direction: column; gap: 6px; padding: 0; background: none; border: 0; text-align: left; color: var(--tx); min-height: 0; }
+.tess-img { position: relative; display: block; border-radius: var(--r-m); overflow: hidden; background: var(--pan2); aspect-ratio: 2 / 3; }
+.tess .copertina { width: 100%; height: 100%; flex: none; border-radius: 0; display: grid; }
+.tess.visto .copertina { opacity: .55; }
+.tess.in-corso .tess-img { outline: 3px solid var(--ac); outline-offset: -3px; }
+.tess-visto { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; border-radius: 50%; background: var(--ok); color: #fff; display: grid; place-items: center; font-style: normal; font-weight: 800; }
+.tess-prog { position: absolute; left: 0; bottom: 0; height: 5px; background: var(--ac); }
+.tess-nome { font-size: 13px; line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.scheda-testa { display: flex; justify-content: center; margin: 4px 0 14px; }
+.copertina-grande { width: min(62vw, 280px); aspect-ratio: 2 / 3; height: auto; object-fit: cover; border-radius: var(--r-l, 16px); background: var(--pan2); box-shadow: 0 8px 28px #0009; display: grid; place-items: center; font-size: 40px; }
+.scheda-descr { font-size: 16px; color: var(--tx); margin: 0 0 12px; }
+.saga-riga { display: flex; gap: 12px; width: 100%; text-align: left; padding: 10px; margin-bottom: 10px; color: var(--tx); }
+.saga-riga .corpo { display: flex; flex-direction: column; gap: 4px; justify-content: center; }
+.saga-riga .prog, .saga-barra { display: block; }
+.saga-av { font-size: 14px; }
+.saga-film { display: flex; align-items: center; gap: 12px; min-height: 48px; margin: 0 !important; }
+.saga-film input { width: 24px; height: 24px; flex: none; }
+.copertina-btn { padding: 0; border: 0; background: none; flex: none; min-height: 0; align-self: flex-start; }
+.stasera .azioni button.stasera-ok { width: 100%; min-height: 52px; font-weight: 700; }
