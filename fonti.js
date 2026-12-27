@@ -165,14 +165,54 @@
     return c;
   }
 
+  /* ---------- Saghe: Wikidata (dati CC0, nessuna chiave) ---------- */
+
+  async function sparql(q) {
+    const url = 'https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q);
+    let r;
+    try { r = await leggi(url); } // il servizio ogni tanto risponde 502/429: un solo nuovo tentativo
+    catch (e) { await new Promise(ok => setTimeout(ok, 1500)); r = await leggi(url); }
+    return (r && r.results && r.results.bindings) || [];
+  }
+
+  // Cerca saghe di film per nome. Ritorna [{ id, nome, n }] (n = quanti film).
+  async function cercaSaghe(testo) {
+    const t = String(testo || '').replace(/["\{}\r\n]/g, ' ').trim().slice(0, 80);
+    if (!t) return [];
+    const righe = await sparql(`SELECT ?s ?sLabel (COUNT(DISTINCT ?f) AS ?n) WHERE {
+ SERVICE wikibase:mwapi { bd:serviceParam wikibase:api "EntitySearch"; wikibase:endpoint "www.wikidata.org"; mwapi:search "${t}"; mwapi:language "it"; wikibase:limit 12 . ?s wikibase:apiOutputItem mwapi:item. }
+ ?s wdt:P31/wdt:P279* wd:Q24856 .
+ ?f wdt:P179 ?s . ?f wdt:P31/wdt:P279* wd:Q11424 .
+ SERVICE wikibase:label { bd:serviceParam wikibase:language "it,en". }
+} GROUP BY ?s ?sLabel ORDER BY DESC(?n) LIMIT 8`);
+    return righe.map(r => ({ id: r.s.value.split('/').pop(), nome: r.sLabel.value, n: parseInt(r.n.value, 10) || 0 }))
+      .filter(x => /^Q\d+$/.test(x.id) && x.n > 0);
+  }
+
+  // Film di una saga in ordine di uscita: [{ nome, anno }].
+  async function filmDellaSaga(id) {
+    if (!/^Q\d+$/.test(id)) throw new Error('Saga non valida');
+    const righe = await sparql(`SELECT ?f ?fLabel (MIN(?d) AS ?data) WHERE {
+ ?f wdt:P179 wd:${id} . ?f wdt:P31/wdt:P279* wd:Q11424 .
+ OPTIONAL { ?f wdt:P577 ?d . }
+ SERVICE wikibase:label { bd:serviceParam wikibase:language "it,en". }
+} GROUP BY ?f ?fLabel ORDER BY ?data ?fLabel`);
+    const visti = new Set();
+    return righe.map(r => ({ nome: r.fLabel.value, anno: r.data ? parseInt(r.data.value.slice(0, 4), 10) : null }))
+      .filter(f => !/^Q\d+$/.test(f.nome) && !visti.has(f.nome) && visti.add(f.nome));
+  }
+
   /* ---------- Interfaccia per l'app ---------- */
 
   window.Fonti = {
     attivo: true,
     crediti: [
       { nome: 'TVmaze', link: 'https://www.tvmaze.com/', cosa: 'serie' },
-      { nome: 'Wikipedia', link: 'https://it.wikipedia.org/', cosa: 'film' }
+      { nome: 'Wikipedia', link: 'https://it.wikipedia.org/', cosa: 'film' },
+      { nome: 'Wikidata', link: 'https://www.wikidata.org/', cosa: 'saghe' }
     ],
+    cercaSaghe,
+    filmDellaSaga,
     async cerca(testo, tipo) {
       testo = String(testo || '').trim();
       if (!testo) return [];
