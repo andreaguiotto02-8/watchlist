@@ -2,11 +2,12 @@
 
 /* ---------- Dati (salvati solo sul telefono) ---------- */
 
-const VERSIONE_APP = '1.9.1'; // aumentare a ogni pubblicazione (anche in sw.js)
+const VERSIONE_APP = '1.10.0'; // aumentare a ogni pubblicazione (anche in sw.js)
 const CHIAVE = 'watchlist.dati.v1';
 const CHIAVE_LENOVO = 'watchlist.lenovo.v1'; // piattaforme, consigli e avvisi preparati dal Lenovo
 const CHIAVE_TUTORIAL = 'watchlist.tutorial.visto';
 const SENZA_SEZIONE = 'Senza sezione';
+const CHIAVE_ELENCO = 'watchlist.vista.elenco'; // se presente: Da vedere/Visti come elenco invece che copertine
 
 // Icone a linea (stesso stile in tutte le app).
 const IC = {
@@ -15,7 +16,8 @@ const IC = {
   visti: '<path d="M4 12l5 5L20 6"/>',
   altro: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
   perte: '<path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z"/>',
-  piu: '<path d="M12 5v14M5 12h14"/>'
+  piu: '<path d="M12 5v14M5 12h14"/>',
+  saghe: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/>'
 };
 // Barra: Home · Da vedere · Visti · Altro (uguale ovunque).
 const VOCI = [
@@ -25,10 +27,13 @@ const VOCI = [
 // Schermate secondarie: titolo e voce della barra a cui appartengono.
 const SOTTO = {
   perte: ['Per te', 'home'], novita: ['Novità', 'altro'], piattaforme: ['Le mie piattaforme', 'altro'],
-  copia: ['Salva una copia', 'altro'], fonti: ['Da dove vengono i dati', 'altro'], archivio: ['Copia automatica', 'altro']
+  copia: ['Salva una copia', 'altro'], fonti: ['Da dove vengono i dati', 'altro'], archivio: ['Copia automatica', 'altro'],
+  // terzo valore = schermata a cui riporta «Indietro» (se diversa dalla voce della barra)
+  stasera: ['Cosa guardo stasera?', 'home'], saghe: ['Saghe', 'home'], saga: ['Saga', 'home', 'saghe'],
+  scheda: ['Scheda', 'davedere', 'davedere']
 };
 
-const stato = { vista: 'home', genere: null, soloMie: false, tutti: false, cerca: '', aperti: new Set(), inModifica: null };
+const stato = { saga: null, schedaId: null, sera: { modo: 'capita', ids: [] }, vista: 'home', genere: null, soloMie: false, tutti: false, cerca: '', aperti: new Set(), inModifica: null };
 let dati = caricaDati();
 let lenovo = caricaLenovo();
 let istantanea = fotografa(dati); // per capire quali titoli sono cambiati (data "mod")
@@ -235,7 +240,7 @@ function haStorico(t) {
 const dlg = document.getElementById('modulo');
 const form = document.getElementById('form-titolo');
 
-function apriModulo(t, testo) {
+function apriModulo(t, testo, saga) {
   stato.inModifica = t ? t.id : null;
   form.reset();
   document.getElementById('modulo-titolo').textContent = t ? 'Modifica' : 'Aggiungi titolo';
@@ -247,14 +252,17 @@ function apriModulo(t, testo) {
     form.generi.value = (t.generi || []).join(', ');
     form.episodi.value = (t.stagioni || []).map(s => s.episodi.length).join(', ');
     form.note.value = t.note || '';
+    form.saga.value = t.saga || '';
   } else {
     if (testo) form.titolo.value = testo;
+    if (saga) form.saga.value = saga;
     Uso.inizia('aggiungi-titolo');
   }
   // Nuovo titolo: bastano nome e tipo. In modifica i dettagli sono già aperti.
-  document.getElementById('altri-dettagli').open = !!t;
+  document.getElementById('altri-dettagli').open = !!t || !!saga;
   const sezioni = [...new Set(dati.titoli.map(x => x.sezione).filter(Boolean))].sort();
   document.getElementById('elenco-sezioni').replaceChildren(...sezioni.map(s => el('option', { value: s })));
+  document.getElementById('elenco-saghe').replaceChildren(...nomiSaghe().map(s => el('option', { value: s })));
   aggiornaCampoEpisodi();
   dlg.showModal();
   form.titolo.focus();
@@ -316,6 +324,8 @@ form.addEventListener('submit', e => {
     t.sezione = form.sezione.value.trim();
     t.generi = leggiGeneri(form.generi.value);
     t.note = form.note.value.trim();
+    const saga = form.saga.value.trim().replace(/\s+/g, ' ');
+    if (saga) { if (t.saga !== saga) t.sagaN = (t.anno || 9999); t.saga = saga; } else { delete t.saga; delete t.sagaN; }
     if (conteggi) t.stagioni = costruisciStagioni(conteggi, t.stagioni);
     // Se diventa "film" le stagioni restano salvate: nessuno storico perso.
 
@@ -611,12 +621,13 @@ function statoVuoto(simbolo, frase, cosaFare, tasto) {
 let pilaStoria = 0; // quante schermate secondarie sono nella cronologia del telefono (tasto indietro)
 
 function madre(v) { return SOTTO[v] ? SOTTO[v][1] : v; }
+function torna(v) { return (SOTTO[v] && SOTTO[v][2]) || madre(v); }
 
 function vai(v, opz = {}) {
   const daSotto = !!SOTTO[stato.vista];
   stato.vista = v;
   if (!SOTTO[v]) stato.cerca = v === 'home' ? stato.cerca : '';
-  if (SOTTO[v] && !daSotto && !opz.senzaStoria) { history.pushState({ v }, ''); pilaStoria++; }
+  if (SOTTO[v] && (!daSotto || opz.forzaStoria) && !opz.senzaStoria) { history.pushState({ v }, ''); pilaStoria++; }
   Uso.schermata(v);
   ridisegna();
   window.scrollTo(0, 0);
@@ -624,11 +635,11 @@ function vai(v, opz = {}) {
 
 function indietro() {
   if (pilaStoria > 0) history.back();
-  else vai(madre(stato.vista));
+  else vai(torna(stato.vista));
 }
 window.addEventListener('popstate', () => {
   if (pilaStoria > 0) pilaStoria--;
-  if (SOTTO[stato.vista]) vai(madre(stato.vista));
+  if (SOTTO[stato.vista]) { const dove = torna(stato.vista); vai(dove, { forzaStoria: true }); }
 });
 document.getElementById('indietro').addEventListener('click', indietro);
 
@@ -676,7 +687,7 @@ function ridisegnaTutto() {
   const v = stato.vista;
   const sotto = SOTTO[v];
   const attiva = madre(v);
-  document.getElementById('titolo').textContent = sotto ? sotto[0]
+  document.getElementById('titolo').textContent = v === 'saga' && stato.saga ? stato.saga : sotto ? sotto[0]
     : v === 'home' ? 'Watchlist' : VOCI.find(x => x.id === v).nome;
   document.getElementById('indietro').hidden = !sotto;
   const pallino = haNovita() || copiaFerma();
@@ -694,7 +705,7 @@ function ridisegnaTutto() {
     return b;
   }));
 
-  const disegni = { home: vistaHome, davedere: vistaDaVedere, visti: vistaVisti, altro: vistaAltro, perte: vistaPerTe,
+  const disegni = { stasera: vistaStasera, saghe: vistaSaghe, saga: vistaSaga, scheda: vistaScheda, home: vistaHome, davedere: vistaDaVedere, visti: vistaVisti, altro: vistaAltro, perte: vistaPerTe,
     novita: vistaNovita, piattaforme: vistaPiattaforme, copia: vistaCopia, fonti: vistaFonti, archivio: vistaArchivio };
   const main = document.getElementById('vista');
   // Il campo di ricerca della Home non si ridisegna mentre si scrive (resta il cursore).
@@ -751,7 +762,10 @@ function homeCorpo() {
       ...trovati.map(t => cartella(t, { dove: true }))];
   }
   const inCorso = dati.titoli.filter(guardando).sort((a, b) => ultimaAttivita(b).localeCompare(ultimaAttivita(a)));
-  const parti = [el('h2', { class: 'cg' }, 'Cosa guardo ora')];
+  const parti = [el('div', { class: 'due-tasti' },
+    el('button', { class: 'sec', 'data-u': 'home-stasera', onclick: apriStasera }, '🎲 Cosa guardo stasera?'),
+    el('button', { class: 'sec', 'data-u': 'home-saga', onclick: apriSagaDlg }, '🎞️ Aggiungi una saga')),
+    el('h2', { class: 'cg' }, 'Cosa guardo ora')];
   if (inCorso.length) parti.push(...inCorso.map((t, i) => cartella(t, { primo: i === 0 })));
   else {
     const nDaVedere = dati.titoli.filter(daVedere).length;
@@ -764,10 +778,13 @@ function homeCorpo() {
   const tessera = (id, nome, conta, vuota) => el('button', { class: 'tessera', 'data-u': 'tessera-' + id, onclick: () => vai(id) },
     icona(IC[id]), el('span', { class: 'tessera-nome' }, nome),
     el('span', { class: 'tessera-conta' + (conta ? ' num' : ' muto') }, conta ? String(conta) : vuota));
+  const nSaghe = nomiSaghe().length;
   parti.push(el('div', { class: 'tessere' },
     tessera('davedere', 'Da vedere', n(daVedere), 'ancora vuota'),
     tessera('visti', 'Visti', n(t => !!t.visto), 'ancora nessuno'),
-    tessera('perte', 'Per te', nConsigli, 'consigli in arrivo')));
+    tessera('perte', 'Per te', nConsigli, 'consigli in arrivo'),
+    nSaghe ? el('button', { class: 'tessera', 'data-u': 'tessera-saghe', onclick: () => vai('saghe') },
+      icona(IC.saghe), el('span', { class: 'tessera-nome' }, 'Saghe'), el('span', { class: 'tessera-conta num' }, String(nSaghe))) : null));
   return parti;
 }
 
@@ -798,7 +815,9 @@ function elencoRaggruppato(elenco, opz) {
     a === SENZA_SEZIONE ? 1 : b === SENZA_SEZIONE ? -1 : a.localeCompare(b, 'it'));
   return nomi.map(nome => el('section', { class: 'gruppo' },
     nomi.length > 1 || nome !== SENZA_SEZIONE ? el('h2', { class: 'cg' }, nome) : null,
-    gruppi.get(nome).sort((a, b) => a.titolo.localeCompare(b.titolo, 'it')).map(t => cartella(t, opz))));
+    opz.galleria
+      ? el('div', { class: 'griglia' }, gruppi.get(nome).sort((a, b) => a.titolo.localeCompare(b.titolo, 'it')).map(t => tessCopertina(t, opz.da)))
+      : gruppi.get(nome).sort((a, b) => a.titolo.localeCompare(b.titolo, 'it')).map(t => cartella(t, opz))));
 }
 
 function filtra(elenco) {
@@ -817,8 +836,8 @@ function vistaDaVedere() {
   const scelta = el('div', { class: 'segmenti', role: 'group', 'aria-label': 'Quali titoli' },
     el('button', { class: 'chip' + (!stato.tutti ? ' on' : ''), 'aria-pressed': String(!stato.tutti), 'data-u': 'filtro-davedere', onclick: () => { stato.tutti = false; ridisegna(); } }, 'Da vedere'),
     el('button', { class: 'chip' + (stato.tutti ? ' on' : ''), 'aria-pressed': String(stato.tutti), 'data-u': 'filtro-tutti', onclick: () => { stato.tutti = true; ridisegna(); } }, 'Tutti i titoli'));
-  return [scelta, filtri(base),
-    elenco.length ? elencoRaggruppato(elenco, { dove: stato.tutti })
+  return [scelta, modoVista(), filtri(base),
+    elenco.length ? elencoRaggruppato(elenco, { dove: stato.tutti, galleria: !inElenco(), da: 'davedere' })
       : statoVuoto('🔎', 'Nessun titolo con questi filtri.', 'Togli i filtri per vedere tutta la lista.',
         el('button', { class: 'sec', 'data-u': 'filtri-togli', onclick: () => { stato.genere = null; stato.soloMie = false; ridisegna(); } }, 'Togli i filtri')),
     el('div', { class: 'spazio-fab' })];
@@ -832,9 +851,230 @@ function vistaVisti() {
       el('button', { class: 'sec', 'data-u': 'vuoto-davedere', onclick: () => vai('davedere') }, 'Apri Da vedere'))];
   }
   const elenco = filtra(base);
-  return [filtri(base), elenco.length ? elencoRaggruppato(elenco, {})
+  return [modoVista(), filtri(base), elenco.length ? elencoRaggruppato(elenco, { galleria: !inElenco(), da: 'visti' })
     : statoVuoto('🔎', 'Nessun titolo con questi filtri.', 'Togli i filtri per vedere tutti i visti.',
       el('button', { class: 'sec', 'data-u': 'filtri-togli', onclick: () => { stato.genere = null; stato.soloMie = false; ridisegna(); } }, 'Togli i filtri'))];
+}
+
+/* ---------- Galleria: copertine grandi ---------- */
+
+const inElenco = () => localStorage.getItem(CHIAVE_ELENCO) === '1';
+function modoVista() {
+  const scegli = (elenco) => () => { if (elenco) localStorage.setItem(CHIAVE_ELENCO, '1'); else localStorage.removeItem(CHIAVE_ELENCO); ridisegna(); };
+  const chip = (testo, on, u, click) => el('button', { class: 'chip' + (on ? ' on' : ''), 'aria-pressed': String(on), 'data-u': u, onclick: click }, testo);
+  return el('div', { class: 'segmenti', role: 'group', 'aria-label': 'Come mostrare i titoli' },
+    chip('▦ Copertine', !inElenco(), 'galleria-copertine', scegli(false)),
+    chip('☰ Elenco', inElenco(), 'galleria-elenco', scegli(true)));
+}
+
+// Una copertina nella griglia: un tocco apre la scheda grande.
+function tessCopertina(t, da) {
+  const { tot, visti } = conteggioEpisodi(t);
+  return el('button', { class: 'tess' + (t.visto ? ' visto' : '') + (guardando(t) ? ' in-corso' : ''), 'data-u': 'tess-apri',
+    'aria-label': t.titolo + (t.visto ? ' (visto)' : ''), onclick: () => apriScheda(t, da) },
+    el('span', { class: 'tess-img' },
+      copertina(t),
+      t.visto ? el('i', { class: 'tess-visto', 'aria-hidden': 'true' }, '✓') : null,
+      t.tipo === 'serie' && tot ? el('i', { class: 'tess-prog', style: `width:${Math.round(visti / tot * 100)}%` }) : null),
+    el('span', { class: 'tess-nome' }, t.titolo));
+}
+
+function apriScheda(t, da) {
+  stato.schedaId = t.id;
+  SOTTO.scheda[1] = madre(da); SOTTO.scheda[2] = da;
+  vai('scheda');
+}
+
+// Copertina grande: per le serie di TVmaze si prova la versione ad alta risoluzione (se manca resta quella piccola).
+function copertinaGrande(t) {
+  if (!t.copertina) return el('div', { class: 'copertina-grande segnaposto', 'aria-hidden': 'true' }, t.titolo.slice(0, 2).toUpperCase());
+  const img = el('img', { class: 'copertina-grande', src: t.copertina.replace('/medium_portrait/', '/original_untouched/'), alt: '', referrerPolicy: 'no-referrer' });
+  img.onerror = () => { img.onerror = null; img.src = t.copertina; };
+  return img;
+}
+
+function vistaScheda() {
+  const t = dati.titoli.find(x => x.id === stato.schedaId);
+  if (!t) {
+    return [statoVuoto('🎬', 'Questo titolo non c\'è più.', 'Torna all\'elenco.',
+      el('button', { class: 'sec', 'data-u': 'scheda-torna', onclick: indietro }, 'Indietro'))];
+  }
+  return [el('div', { class: 'scheda-testa' }, copertinaGrande(t)),
+    t.descrizione ? el('p', { class: 'descrizione scheda-descr' }, t.descrizione) : null,
+    t.saga ? el('button', { class: 'chip', 'data-u': 'scheda-saga', onclick: () => apriSaga(t.saga) }, `🎞️ Saga: ${t.saga}`) : null,
+    cartella(t, { scheda: true })];
+}
+
+/* ---------- Saghe ---------- */
+
+const nomiSaghe = () => [...new Set(dati.titoli.map(t => t.saga).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'it'));
+const filmDellaSagaInLista = nome => dati.titoli.filter(t => t.saga === nome)
+  .sort((a, b) => (a.sagaN || 9999) - (b.sagaN || 9999) || (a.anno || 9999) - (b.anno || 9999) || a.titolo.localeCompare(b.titolo, 'it'));
+const avanzamento = film => `${film.filter(t => t.visto).length} su ${film.length} visti`;
+
+function apriSaga(nome) { stato.saga = nome; vai('saga'); }
+
+function vistaSaghe() {
+  const nomi = nomiSaghe();
+  if (!nomi.length) {
+    return [statoVuoto('🎞️', 'Non hai ancora nessuna saga.', 'Cerca una saga e aggiungi tutti i suoi film in un colpo solo.',
+      el('button', { class: 'pri', 'data-u': 'saghe-aggiungi', onclick: apriSagaDlg }, '+ Aggiungi una saga'))];
+  }
+  return [el('button', { class: 'sec block', 'data-u': 'saghe-aggiungi', onclick: apriSagaDlg }, '+ Aggiungi una saga'),
+    ...nomi.map(nome => {
+      const film = filmDellaSagaInLista(nome);
+      const primo = film.find(t => t.copertina) || film[0];
+      return el('button', { class: 'card saga-riga', 'data-u': 'saga-apri', onclick: () => apriSaga(nome) },
+        copertina(primo),
+        el('span', { class: 'corpo' }, el('strong', {}, nome), el('span', { class: 'muto' }, ` · ${film.length} film`),
+          el('span', { class: 'muto saga-av' }, avanzamento(film)),
+          el('span', { class: 'prog' }, el('i', { style: `width:${Math.round(film.filter(t => t.visto).length / film.length * 100)}%` }))));
+    })];
+}
+
+function vistaSaga() {
+  const film = filmDellaSagaInLista(stato.saga);
+  if (!film.length) {
+    return [statoVuoto('🎞️', 'Questa saga è vuota.', 'Aggiungi un film dal modulo, nel campo «Saga».',
+      el('button', { class: 'sec', 'data-u': 'saga-torna', onclick: indietro }, 'Indietro'))];
+  }
+  return [el('p', { class: 'cg' }, avanzamento(film)),
+    el('div', { class: 'prog saga-barra' }, el('i', { style: `width:${Math.round(film.filter(t => t.visto).length / film.length * 100)}%` })),
+    ...film.map(t => cartella(t, { dove: false })),
+    el('button', { class: 'sec block', 'data-u': 'saga-film-nuovo', onclick: () => apriModulo(null, '', stato.saga) }, '+ Aggiungi un film a mano'),
+    el('p', { class: 'muto' }, 'Per togliere un film dalla saga: ⋯ › Modifica › svuota il campo «Saga».')];
+}
+
+// Finestra «Aggiungi una saga»: cerca, mostra i film in ordine di uscita, conferma.
+const dlgSaga = document.getElementById('saga-dlg');
+const sagaCorpo = document.getElementById('saga-corpo');
+let sagaN = 0;
+
+function apriSagaDlg() {
+  Uso.inizia('aggiungi-saga');
+  sagaPassoCerca('');
+  dlgSaga.showModal();
+}
+const chiudiSagaDlg = () => { Uso.abbandono('aggiungi-saga'); dlgSaga.close(); };
+
+function sagaPassoCerca(testo, messaggio) {
+  const input = el('input', { type: 'search', maxlength: 80, autocomplete: 'off', value: testo, placeholder: 'es. Harry Potter', 'aria-label': 'Nome della saga' });
+  const risultati = el('div', { class: 'candidati' }, messaggio ? el('p', { class: 'muto' }, messaggio) : null);
+  const cerca = async () => {
+    const q = input.value.trim();
+    if (!q) return;
+    const mio = ++sagaN;
+    risultati.replaceChildren(el('p', { class: 'muto' }, 'Cerco…'));
+    try {
+      const r = await Fonti.cercaSaghe(q);
+      if (mio !== sagaN) return;
+      if (!r.length) return risultati.replaceChildren(el('p', { class: 'muto' }, `Nessuna saga trovata per «${q}». Prova con il nome più corto, oppure aggiungi i film uno alla volta e scrivi il nome nel campo «Saga».`));
+      risultati.replaceChildren(...r.map(x => el('button', { class: 'candidato', 'data-u': 'saga-scegli', onclick: () => sagaPassoFilm(x, q) },
+        el('span', { class: 'candidato-testo' }, el('strong', {}, x.nome), el('small', { class: 'muto' }, `${x.n} film`)))));
+    } catch (e) {
+      Uso.errore('saga');
+      if (mio === sagaN) risultati.replaceChildren(el('p', { class: 'muto' }, 'Non riesco a cercare adesso (serve la rete). Riprova tra poco.'));
+    }
+  };
+  const form = el('form', { class: 'riga-cerca', onsubmit: e => { e.preventDefault(); cerca(); } }, input,
+    el('button', { type: 'submit', class: 'pri', 'data-u': 'saga-cerca' }, 'Cerca'));
+  sagaCorpo.replaceChildren(el('h2', {}, 'Aggiungi una saga'), form, risultati,
+    el('div', { class: 'modulo-azioni' }, el('span', { class: 'spazio' }),
+      el('button', { type: 'button', 'data-u': 'saga-chiudi', onclick: chiudiSagaDlg }, 'Chiudi')));
+  if (testo) cerca(); else setTimeout(() => input.focus(), 50);
+}
+
+async function sagaPassoFilm(saga, testoCercato) {
+  sagaCorpo.replaceChildren(el('h2', {}, saga.nome), el('p', { class: 'muto' }, 'Cerco i film…'));
+  let film;
+  try { film = await Fonti.filmDellaSaga(saga.id); }
+  catch (e) { Uso.errore('saga'); return sagaPassoCerca(testoCercato, 'Non riesco a leggere i film adesso. Riprova tra poco.'); }
+  if (!film.length) return sagaPassoCerca(testoCercato, 'Questa saga non ha film nell\'elenco.');
+  const gia = new Set(dati.titoli.map(t => normalizzaTitolo(t.titolo)));
+  const righe = film.map((f, i) => {
+    const presente = gia.has(normalizzaTitolo(f.nome));
+    const cb = el('input', { type: 'checkbox', checked: !presente, disabled: presente });
+    return { f, i, cb, presente, riga: el('label', { class: 'saga-film' }, cb,
+      el('span', {}, f.nome, f.anno ? el('small', { class: 'muto' }, ` (${f.anno})`) : null, presente ? el('small', { class: 'muto' }, ' · già in lista') : null)) };
+  });
+  const tasto = el('button', { type: 'button', class: 'pri', 'data-u': 'saga-conferma' });
+  const aggiorna = () => {
+    const n = righe.filter(r => r.cb.checked).length;
+    tasto.disabled = !n;
+    tasto.textContent = n ? `Aggiungi ${n} ${n === 1 ? 'film' : 'film'}` : 'Nessun film scelto';
+  };
+  righe.forEach(r => r.cb.addEventListener('change', aggiorna));
+  tasto.addEventListener('click', () => {
+    const scelti = righe.filter(r => r.cb.checked);
+    if (!scelti.length) return;
+    conAnnulla(`Aggiunti ${scelti.length} film: ${saga.nome}`, () => {
+      for (const r of scelti) {
+        dati.titoli.push({ id: nuovoId(), aggiunto: adesso(), visto: null, guardando: false, stagioni: [], piattaforme: [],
+          titolo: r.f.nome, tipo: 'film', anno: r.f.anno || undefined, sezione: '', generi: [], note: '', saga: saga.nome, sagaN: r.i + 1 });
+      }
+      salvaDati();
+    });
+    Uso.ok('aggiungi-saga');
+    dlgSaga.close();
+    apriSaga(saga.nome);
+    arricchisciTutti(); // copertine e descrizioni dei nuovi film
+  });
+  aggiorna();
+  sagaCorpo.replaceChildren(el('h2', {}, saga.nome), el('p', { class: 'muto' }, 'In ordine di uscita. Togli la spunta ai film che non vuoi.'),
+    el('div', { class: 'candidati' }, righe.map(r => r.riga)),
+    el('div', { class: 'modulo-azioni' },
+      el('button', { type: 'button', 'data-u': 'saga-indietro', onclick: () => sagaPassoCerca(testoCercato) }, 'Indietro'),
+      el('span', { class: 'spazio' }), tasto));
+}
+dlgSaga.addEventListener('cancel', () => Uso.abbandono('aggiungi-saga'));
+
+/* ---------- Cosa guardo stasera? ---------- */
+
+const MODI_SERA = [['puntata', 'Una puntata'], ['film', 'Un film'], ['capita', 'Come capita']];
+
+// Tre proposte da «Da vedere» (e dalle serie che stai già guardando): prima i titoli sulle tue piattaforme.
+function scegliStasera() {
+  const modo = stato.sera.modo;
+  const pool = dati.titoli.filter(t => !t.visto && (modo === 'capita' || (modo === 'film' ? t.tipo !== 'serie' : t.tipo === 'serie')));
+  const peso = t => (guardando(t) && t.tipo === 'serie' ? 0 : suMie(t).length ? 1 : 2) + Math.random() * 0.9;
+  stato.sera.ids = pool.map(t => [peso(t), t.id]).sort((a, b) => a[0] - b[0]).slice(0, 3).map(x => x[1]);
+}
+function apriStasera() { scegliStasera(); vai('stasera'); }
+
+function guardaQuesto(t) {
+  if (!guardando(t)) {
+    conAnnulla('Buona visione! Ora è in «Cosa guardo ora»', () => {
+      t.guardando = true;
+      if (!t.iniziato) t.iniziato = adesso();
+      salvaDati();
+    });
+  }
+  Uso.ok('guarda-stasera');
+  vai('home');
+}
+
+function vistaStasera() {
+  const modi = el('div', { class: 'segmenti', role: 'group', 'aria-label': 'Cosa hai voglia di vedere' },
+    MODI_SERA.map(([id, nome]) => el('button', { class: 'chip' + (stato.sera.modo === id ? ' on' : ''), 'aria-pressed': String(stato.sera.modo === id),
+      'data-u': 'stasera-' + id, onclick: () => { stato.sera.modo = id; scegliStasera(); ridisegna(); } }, nome)));
+  const proposte = stato.sera.ids.map(id => dati.titoli.find(t => t.id === id)).filter(t => t && !t.visto);
+  if (!proposte.length) {
+    return [modi, statoVuoto('🎲', 'Non ho niente da proporti.',
+      stato.sera.modo === 'puntata' ? 'Non hai serie da vedere: prova «Come capita».' : dati.titoli.some(daVedere) ? 'Prova con un\'altra scelta qui sopra.' : 'Aggiungi qualche titolo e torna qui.',
+      el('button', { class: 'sec', 'data-u': 'stasera-aggiungi', onclick: () => { vai('home'); apriModulo(null); } }, '+ Aggiungi titolo'))];
+  }
+  return [modi,
+    ...proposte.map((t, i) => el('article', { class: 'card titolo stasera' + (suMie(t).length ? ' su-mie' : '') },
+      el('button', { class: 'copertina-btn', 'aria-label': 'Apri la scheda di ' + t.titolo, 'data-u': 'stasera-scheda', onclick: () => apriScheda(t, 'stasera') }, copertina(t)),
+      el('div', { class: 'corpo' },
+        el('h3', {}, t.titolo, t.anno ? el('small', {}, ` (${t.anno})`) : null),
+        el('div', { class: 'meta' }, el('span', { class: 'pill' }, t.tipo === 'serie' ? 'Serie' : 'Film'),
+          guardando(t) ? el('span', { class: 'pill dove-sta' }, 'Lo stai guardando') : null,
+          (t.generi || []).slice(0, 2).map(g => el('span', { class: 'pill genere' }, g))),
+        rigaSuMie(t),
+        el('div', { class: 'azioni' },
+          el('button', { class: (i === 0 ? 'pri ' : 'sec ') + 'stasera-ok', 'data-u': 'stasera-guardo', onclick: () => guardaQuesto(t) }, guardando(t) ? '▶ Continua' : '▶ Guardo questo'))))),
+    el('button', { class: 'sec block', 'data-u': 'stasera-altre', onclick: () => { scegliStasera(); ridisegna(); } }, '🎲 Altre idee')];
 }
 
 /* ---------- Scheda di un titolo ---------- */
@@ -870,7 +1110,7 @@ function cartellaTitolo(t, opz = {}) {
   const serie = t.tipo === 'serie';
   const prossimo = serie && guardando(t) ? prossimoEpisodio(t) : null;
   return el('article', { class: 'card titolo' + (t.visto ? ' visto' : '') + (guardando(t) ? ' in-corso' : '') + (suMie(t).length ? ' su-mie' : '') + (opz.primo ? ' primo' : '') },
-    copertina(t),
+    opz.scheda ? null : copertina(t),
     el('div', { class: 'corpo' },
       el('div', { class: 'testa' },
         el('h3', {}, t.titolo, t.anno ? el('small', {}, ` (${t.anno})`) : null),
@@ -901,7 +1141,7 @@ function cartellaTitolo(t, opz = {}) {
         serie && !tot && fontiAttive() && !inLavorazione.has(t.id)
           ? el('button', { 'data-u': 'titolo-cerca-episodi', onclick: () => { t.fonteCercata = null; arricchisci(t); ridisegna(); } }, 'Cerca episodi') : null),
       el('div', { class: 'altro', hidden: !altro },
-        t.descrizione ? el('p', { class: 'descrizione' }, t.descrizione) : null,
+        t.descrizione && !opz.scheda ? el('p', { class: 'descrizione' }, t.descrizione) : null,
         altro ? piattaformeItalia(t, true) : null,
         el('div', { class: 'azioni' },
           el('button', { 'data-u': 'titolo-modifica', onclick: () => apriModulo(t) }, '✎ Modifica'),
